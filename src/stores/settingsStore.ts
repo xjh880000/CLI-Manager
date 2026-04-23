@@ -9,6 +9,7 @@ export type DarkThemePalette = "night-indigo" | "forest-night" | "graphite-red" 
 export type TerminalThemeMode = "follow-app" | "independent";
 export type SidebarDensity = "compact" | "comfortable";
 export type ViewMode = "standard" | "compact";
+export type GitPanelSide = "right" | "left";
 export type ShortcutAction = "newTerminal" | "closeTerminal" | "nextTab" | "prevTab" | "commandPalette";
 export type KeyboardShortcutMap = Record<ShortcutAction, string>;
 
@@ -21,6 +22,8 @@ interface Settings {
   defaultShell: string;
   sidebarWidth: number;
   historySidebarWidth: number;
+  gitPanelLeftRatio: number;
+  gitPanelSide: GitPanelSide;
   useExternalTerminal: boolean;
   debugMode: boolean;
   terminalThemeMode: TerminalThemeMode;
@@ -48,6 +51,8 @@ const DEFAULTS: Settings = {
   defaultShell: "powershell.exe",
   sidebarWidth: 280,
   historySidebarWidth: 300,
+  gitPanelLeftRatio: 0.5,
+  gitPanelSide: "right",
   useExternalTerminal: false,
   debugMode: false,
   terminalThemeMode: "follow-app",
