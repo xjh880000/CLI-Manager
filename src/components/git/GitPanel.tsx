@@ -1,5 +1,5 @@
 import { useCallback, useRef, useEffect, useState } from "react";
-import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check } from "lucide-react";
+import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight } from "lucide-react";
 import { useGitStore } from "../../stores/gitStore";
 import { useFileTreeStore } from "../../stores/fileTreeStore";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -290,24 +290,76 @@ export function GitPanel() {
             <div className="w-px h-8 bg-text-tertiary/40 group-hover:bg-accent group-active:bg-accent rounded-full" />
           </div>
 
-          {/* Right Column: File Tree */}
+          {/* Right Column: File Tree or File Content */}
           <div className="flex flex-col min-h-0 overflow-hidden" style={{ width: rightPct, minWidth: 0 }}>
-            <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
-              <span>所有文件</span>
-            </div>
-            {tree.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
-                <FileCode2 size={20} className="mb-2 opacity-40" />
-                <span>No files</span>
+            {selectedPath ? (
+              // 文件内容预览（替换文件树）
+              <div className="flex flex-col min-h-0 overflow-hidden">
+                <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0">
+                  <button
+                    onClick={clearFileSelection}
+                    className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
+                    title="返回文件树"
+                  >
+                    <ChevronRight size={14} className="rotate-180" />
+                  </button>
+                  <FileText size={12} className="text-text-secondary shrink-0" />
+                  <span className="text-[13px] font-medium text-text-primary truncate flex-1">
+                    {selectedPath.split(/[/\\]/).pop()}
+                  </span>
+                  {selectedFileSize !== null && (
+                    <span className="text-[10px] text-text-tertiary shrink-0">
+                      {selectedFileSize > 1024
+                        ? `${(selectedFileSize / 1024).toFixed(1)} KB`
+                        : `${selectedFileSize} B`}
+                    </span>
+                  )}
+                  <button
+                    onClick={handleCopyContent}
+                    disabled={!selectedFileContent}
+                    className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
+                    title="复制内容"
+                  >
+                    {copied ? <Check size={12} className="text-green-500" /> : <Copy size={12} />}
+                  </button>
+                </div>
+                <div className="flex-1 overflow-auto bg-bg-primary min-h-0">
+                  {contentLoading ? (
+                    <div className="flex items-center justify-center py-4">
+                      <Loader2 size={16} className="animate-spin text-text-tertiary" />
+                    </div>
+                  ) : selectedFileContent ? (
+                    <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
+                      {selectedFileContent}
+                    </pre>
+                  ) : (
+                    <div className="flex items-center justify-center py-4 text-text-tertiary text-[12px]">
+                      无法读取文件内容
+                    </div>
+                  )}
+                </div>
               </div>
             ) : (
-              <FileTreeList
-                tree={tree}
-                selectedPath={selectedPath}
-                expandedPaths={expandedPaths}
-                onSelectFile={handleSelectTreeFile}
-                onToggleExpand={toggleExpand}
-              />
+              // 文件树
+              <>
+                <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
+                  <span>所有文件</span>
+                </div>
+                {tree.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
+                    <FileCode2 size={20} className="mb-2 opacity-40" />
+                    <span>No files</span>
+                  </div>
+                ) : (
+                  <FileTreeList
+                    tree={tree}
+                    selectedPath={selectedPath}
+                    expandedPaths={expandedPaths}
+                    onSelectFile={handleSelectTreeFile}
+                    onToggleExpand={toggleExpand}
+                  />
+                )}
+              </>
             )}
           </div>
         </div>
@@ -322,55 +374,6 @@ export function GitPanel() {
             loading={diffLoading}
             onClose={clearSelection}
           />
-        </div>
-      )}
-
-      {/* File Content View (bottom, when tree file selected) */}
-      {selectedPath && (
-        <div className="border-t border-border flex flex-col" style={{ maxHeight: "45%" }}>
-          <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border shrink-0">
-            <FileText size={12} className="text-text-secondary" />
-            <span className="text-[11px] font-medium text-text-primary truncate flex-1">
-              {selectedPath.split(/[/\\]/).pop()}
-            </span>
-            {selectedFileSize !== null && (
-              <span className="text-[10px] text-text-tertiary">
-                {selectedFileSize > 1024
-                  ? `${(selectedFileSize / 1024).toFixed(1)} KB`
-                  : `${selectedFileSize} B`}
-              </span>
-            )}
-            <button
-              onClick={handleCopyContent}
-              disabled={!selectedFileContent}
-              className="p-1 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
-              title="复制内容"
-            >
-              {copied ? <Check size={12} className="text-green-500" /> : <Copy size={12} />}
-            </button>
-            <button
-              onClick={clearFileSelection}
-              className="p-1 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
-              title="关闭"
-            >
-              <X size={12} />
-            </button>
-          </div>
-          <div className="flex-1 overflow-auto bg-bg-primary">
-            {contentLoading ? (
-              <div className="flex items-center justify-center py-4">
-                <Loader2 size={16} className="animate-spin text-text-tertiary" />
-              </div>
-            ) : selectedFileContent ? (
-              <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
-                {selectedFileContent}
-              </pre>
-            ) : (
-              <div className="flex items-center justify-center py-4 text-text-tertiary text-[12px]">
-                无法读取文件内容
-              </div>
-            )}
-          </div>
         </div>
       )}
     </div>
