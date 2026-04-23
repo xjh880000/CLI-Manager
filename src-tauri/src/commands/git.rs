@@ -67,18 +67,6 @@ fn parse_numstat(numstat_output: &str) -> Vec<(String, i32, i32)> {
     results
 }
 
-fn parse_status_code(status_char: &str) -> String {
-    match status_char {
-        "A" => "added".to_string(),
-        "D" => "deleted".to_string(),
-        "R" => "renamed".to_string(),
-        "M" => "modified".to_string(),
-        "C" => "copied".to_string(),
-        "?" => "untracked".to_string(),
-        _ => "modified".to_string(),
-    }
-}
-
 #[tauri::command]
 pub fn git_status(project_path: String) -> Result<GitStatusPayload, String> {
     if !is_git_repo(&project_path) {

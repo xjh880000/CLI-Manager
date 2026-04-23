@@ -197,6 +197,8 @@ pub fn run() {
             commands::sync::sync_upload,
             commands::sync::sync_download,
             commands::version::get_app_version,
+            commands::git::git_status,
+            commands::git::git_diff,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

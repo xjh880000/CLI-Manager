@@ -249,3 +249,33 @@ export const SHELL_OPTIONS = [
   { value: "wsl", label: "WSL" },
   { value: "bash", label: "Bash" },
 ] as const;
+
+export type GitFileStatus = "added" | "modified" | "deleted" | "renamed" | "untracked" | "copied";
+
+export interface GitFileChange {
+  path: string;
+  status: GitFileStatus;
+  additions: number;
+  deletions: number;
+}
+
+export interface GitStatusPayload {
+  branch: string | null;
+  files: GitFileChange[];
+  is_git_repo: boolean;
+}
+
+export interface GitDiffPayload {
+  file_path: string;
+  diff: string;
+}
+
+export interface FileTreeNode {
+  name: string;
+  isDir: boolean;
+  children?: FileTreeNode[];
+  filePath?: string;
+  status?: GitFileStatus;
+  additions?: number;
+  deletions?: number;
+}

@@ -5,12 +5,14 @@ import { CSS } from "@dnd-kit/utilities";
 import { useTerminalStore, type SessionStatus } from "../stores/terminalStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useProjectStore } from "../stores/projectStore";
+import { useGitStore } from "../stores/gitStore";
 import { SplitTerminalView } from "./SplitTerminalView";
 import { CommandTemplatePanel } from "./CommandTemplatePanel";
 import { CommandHistoryPanel } from "./CommandHistoryPanel";
 import { HistoryWorkspace } from "./HistoryWorkspace";
 import { openWindowsTerminal } from "../lib/externalTerminal";
 import { Terminal, Plus, Search } from "./icons";
+import { GitCompareArrows } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
 import { useHistoryStore } from "../stores/historyStore";
 import { Portal } from "./ui/Portal";
@@ -88,6 +90,9 @@ export function TerminalTabs() {
   const darkThemePalette = useSettingsStore((s) => s.darkThemePalette);
   const historyOpen = useHistoryStore((s) => s.isOpen);
   const toggleHistory = useHistoryStore((s) => s.toggleHistory);
+  const gitOpen = useGitStore((s) => s.isOpen);
+  const toggleGit = useGitStore((s) => s.togglePanel);
+  const loadGitStatus = useGitStore((s) => s.loadStatus);
   const [contextMenu, setContextMenu] = useState<null | { sessionId: string; x: number; y: number }>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
@@ -107,6 +112,17 @@ export function TerminalTabs() {
     }
     await createSession(undefined, undefined, "Terminal");
   };
+
+  const handleToggleGit = useCallback(() => {
+    const activeSession = sessions.find((s) => s.id === activeSessionId);
+    const project = activeSession?.projectId
+      ? projects.find((p) => p.id === activeSession.projectId)
+      : null;
+    if (project?.path) {
+      loadGitStatus(project.path);
+    }
+    toggleGit();
+  }, [sessions, activeSessionId, projects, loadGitStatus, toggleGit]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -200,6 +216,15 @@ export function TerminalTabs() {
           >
             <Search size={13} strokeWidth={1.8} />
             <span>会话历史</span>
+          </button>
+          <button
+            onClick={handleToggleGit}
+            className={`ui-flat-action ui-toolbar-button ${gitOpen ? "ui-primary-action" : ""}`}
+            title="Git Changes"
+            aria-label={gitOpen ? "关闭 Git 面板" : "打开 Git 面板"}
+            aria-expanded={gitOpen}
+          >
+            <GitCompareArrows size={14} strokeWidth={1.5} />
           </button>
         </div>
       </div>

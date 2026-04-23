@@ -7,6 +7,7 @@ import { Sidebar } from "./components/sidebar";
 import { TerminalTabs } from "./components/TerminalTabs";
 import { CommandPalette } from "./components/CommandPalette";
 import { StatsPanel } from "./components/stats/StatsPanel";
+import { GitPanel } from "./components/git/GitPanel";
 import { WindowTitleBar } from "./components/WindowTitleBar";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useProjectStore } from "./stores/projectStore";
@@ -189,7 +190,10 @@ function App() {
         <div className="flex min-h-0 flex-1">
           <Sidebar onOpenStats={handleOpenStats} />
           <main id="main-content" className="ui-main-shell flex min-w-0 flex-1 flex-col" tabIndex={-1}>
-            <TerminalTabs />
+            <div className="flex min-h-0 flex-1">
+              <TerminalTabs />
+              <GitPanel />
+            </div>
           </main>
         </div>
       )}
