@@ -23,6 +23,8 @@ export function GitPanel() {
     loadStatus,
     loadDiff,
     clearSelection,
+    startAutoRefresh,
+    stopAutoRefresh,
   } = useGitStore();
 
   const {
@@ -176,8 +178,12 @@ export function GitPanel() {
   useEffect(() => {
     if (isOpen && currentProjectPath) {
       loadTree(currentProjectPath);
+      startAutoRefresh();
+    } else {
+      stopAutoRefresh();
     }
-  }, [isOpen, currentProjectPath, loadTree]);
+    return () => stopAutoRefresh();
+  }, [isOpen, currentProjectPath, loadTree, startAutoRefresh, stopAutoRefresh]);
 
   // 合并 Git 状态到文件树 - 只在 files 变化时触发，避免无限循环
   useEffect(() => {
@@ -265,7 +271,7 @@ export function GitPanel() {
         <div ref={contentRef} className="flex flex-1 min-h-0 overflow-hidden">
           {/* Left Column: Git Changes */}
           <div className="flex flex-col min-h-0 overflow-hidden" style={{ width: leftPct, minWidth: 0 }}>
-            <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[11px] text-text-secondary font-medium">
+            <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
               <span>Git changes</span>
               <span className="text-text-tertiary ml-auto">{files.length}</span>
             </div>
@@ -286,7 +292,7 @@ export function GitPanel() {
 
           {/* Right Column: File Tree */}
           <div className="flex flex-col min-h-0 overflow-hidden" style={{ width: rightPct, minWidth: 0 }}>
-            <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[11px] text-text-secondary font-medium">
+            <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
               <span>所有文件</span>
             </div>
             {tree.length === 0 ? (
@@ -356,7 +362,7 @@ export function GitPanel() {
                 <Loader2 size={16} className="animate-spin text-text-tertiary" />
               </div>
             ) : selectedFileContent ? (
-              <pre className="text-[11px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
+              <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
                 {selectedFileContent}
               </pre>
             ) : (

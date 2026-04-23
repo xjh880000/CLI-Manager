@@ -79,7 +79,6 @@ function SortableTab({ id, title, isActive, status, onActivate, onClose, onConte
 export function TerminalTabs() {
   const { sessions, activeSessionId, sessionStatuses, splits, loaded, setActive, closeSession, createSession, reorderSessions, splitTerminal, unsplitTerminal } = useTerminalStore();
   const projects = useProjectStore((s) => s.projects);
-  const projectHealth = useProjectStore((s) => s.projectHealth);
   const useExternalTerminal = useSettingsStore((s) => s.useExternalTerminal);
   const fontSize = useSettingsStore((s) => s.fontSize);
   const fontFamily = useSettingsStore((s) => s.fontFamily);

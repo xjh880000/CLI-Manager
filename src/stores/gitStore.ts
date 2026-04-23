@@ -22,7 +22,12 @@ interface GitStore {
   clearSelection: () => void;
   clear: () => void;
   syncProject: (projectPath: string | undefined) => void;
+  startAutoRefresh: () => void;
+  stopAutoRefresh: () => void;
 }
+
+const AUTO_REFRESH_INTERVAL = 5000; // 5秒自动刷新
+let refreshTimer: ReturnType<typeof setInterval> | null = null;
 
 function buildFileTree(files: GitFileChange[]): FileTreeNode[] {
   const root: FileTreeNode[] = [];
@@ -162,6 +167,28 @@ export const useGitStore = create<GitStore>((set) => ({
       diff: null,
     });
     useGitStore.getState().loadStatus(projectPath);
+  },
+
+  startAutoRefresh: () => {
+    if (refreshTimer) return; // already running
+    refreshTimer = setInterval(() => {
+      const projectPath = useGitStore.getState().currentProjectPath;
+      if (projectPath && useGitStore.getState().isOpen) {
+        useGitStore.getState().loadStatus(projectPath);
+        // Also refresh file tree
+        import("./fileTreeStore").then((m) => {
+          const path = useGitStore.getState().currentProjectPath;
+          if (path) m.useFileTreeStore.getState().loadTree(path);
+        });
+      }
+    }, AUTO_REFRESH_INTERVAL);
+  },
+
+  stopAutoRefresh: () => {
+    if (refreshTimer) {
+      clearInterval(refreshTimer);
+      refreshTimer = null;
+    }
   },
 }));
 

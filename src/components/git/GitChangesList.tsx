@@ -56,7 +56,7 @@ function TreeNodeItem({ node, depth, selectedFile, onSelectFile }: TreeNodeProps
     return (
       <div>
         <div
-          className="flex items-center gap-1.5 px-2 py-1 cursor-pointer hover:bg-bg-tertiary rounded text-[12px] select-none"
+          className="flex items-center gap-1.5 px-2 py-1 cursor-pointer hover:bg-bg-tertiary rounded text-[13px] select-none"
           style={{ paddingLeft: `${depth * 12 + 8}px` }}
           onClick={() => setExpanded(!expanded)}
         >
@@ -71,7 +71,7 @@ function TreeNodeItem({ node, depth, selectedFile, onSelectFile }: TreeNodeProps
             <Folder size={14} className="shrink-0 text-text-secondary" />
           )}
           <span className="truncate text-text-primary font-medium">{node.name}</span>
-          <span className="ml-auto text-[10px] text-text-tertiary shrink-0">
+          <span className="ml-auto text-[11px] text-text-tertiary shrink-0">
             {childCount}
           </span>
         </div>
@@ -95,7 +95,7 @@ function TreeNodeItem({ node, depth, selectedFile, onSelectFile }: TreeNodeProps
   const isSelected = selectedFile === node.filePath;
   return (
     <div
-      className={`flex items-center gap-1.5 px-2 py-1 cursor-pointer rounded text-[12px] select-none ${
+      className={`flex items-center gap-1.5 px-2 py-1 cursor-pointer rounded text-[13px] select-none ${
         isSelected ? "bg-accent/15 text-accent" : "hover:bg-bg-tertiary text-text-primary"
       }`}
       style={{ paddingLeft: `${depth * 12 + 8}px` }}
@@ -105,12 +105,12 @@ function TreeNodeItem({ node, depth, selectedFile, onSelectFile }: TreeNodeProps
       {getFileIcon(node.status)}
       <span className="truncate flex-1">{node.name}</span>
       {(node.additions ?? 0) > 0 && (
-        <span className="text-[10px] font-mono shrink-0" style={{ color: "var(--success)" }}>
+        <span className="text-[11px] font-mono shrink-0" style={{ color: "var(--success)" }}>
           +{node.additions}
         </span>
       )}
       {(node.deletions ?? 0) > 0 && (
-        <span className="text-[10px] font-mono shrink-0" style={{ color: "var(--danger)" }}>
+        <span className="text-[11px] font-mono shrink-0" style={{ color: "var(--danger)" }}>
           -{node.deletions}
         </span>
       )}

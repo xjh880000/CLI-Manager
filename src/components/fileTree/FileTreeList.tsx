@@ -43,7 +43,7 @@ function FileTreeNodeItem({
     return (
       <div>
         <div
-          className={`flex items-center gap-1.5 px-2 py-0.5 cursor-pointer hover:bg-bg-tertiary rounded text-[11px] select-none ${hasGitChanges ? gitStatusColors.modified?.bg || "" : ""}`}
+          className={`flex items-center gap-1.5 px-2 py-0.5 cursor-pointer hover:bg-bg-tertiary rounded text-[13px] select-none ${hasGitChanges ? gitStatusColors.modified?.bg || "" : ""}`}
           style={{ paddingLeft: `${depth * 12 + 6}px` }}
           onClick={() => onToggleExpand(node.path)}
         >
@@ -59,7 +59,7 @@ function FileTreeNodeItem({
           )}
           <span className="truncate text-text-primary">{node.name}</span>
           {childCount > 0 && (
-            <span className="ml-auto text-[9px] text-text-tertiary shrink-0">{childCount}</span>
+            <span className="ml-auto text-[11px] text-text-tertiary shrink-0">{childCount}</span>
           )}
         </div>
         {isExpanded && node.children.length > 0 && (
@@ -84,7 +84,7 @@ function FileTreeNodeItem({
   // 文件节点
   return (
     <div
-      className={`flex items-center gap-1 px-2 py-0.5 cursor-pointer rounded text-[11px] select-none group ${
+      className={`flex items-center gap-1 px-2 py-0.5 cursor-pointer rounded text-[13px] select-none group ${
         isSelected ? "bg-accent/15 text-accent" : gitStyle?.bg || "hover:bg-bg-tertiary"
       }`}
       style={{ paddingLeft: `${depth * 12 + 6}px` }}
@@ -98,12 +98,12 @@ function FileTreeNodeItem({
       )}
       <span className={`truncate flex-1 ${gitStyle?.text || "text-text-primary"}`}>{node.name}</span>
       {gitStyle && (
-        <span className={`shrink-0 text-[9px] font-bold px-1 rounded ${gitStyle.bg} ${gitStyle.text}`}>
+        <span className={`shrink-0 text-[11px] font-bold px-1 rounded ${gitStyle.bg} ${gitStyle.text}`}>
           {gitStyle.badge}
         </span>
       )}
       {node.additions !== undefined && node.additions >= 0 && node.deletions !== undefined && node.deletions >= 0 && (node.additions > 0 || node.deletions > 0) && (
-        <span className="shrink-0 text-[9px] text-text-tertiary">
+        <span className="shrink-0 text-[11px] text-text-tertiary">
           <span className="text-green-500">+{node.additions}</span>
           <span className="text-red-500 ml-0.5">-{node.deletions}</span>
         </span>
