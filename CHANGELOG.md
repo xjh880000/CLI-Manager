@@ -1,4 +1,13 @@
 # Changelog
+## [V0.0.9] - 2026-04-24
+
+### HMR 热加载修复
+
+- 修复 vite.config.ts：本地开发时显式配置 HMR WebSocket（protocol/ws, host/localhost, port/1420），替代之前的 undefined 自动检测，解决 Windows WebView2 环境下 WebSocket 连接不稳定导致 HMR 失效的问题
+- 修复 host 配置：从 host || false 改为 host || localhost，确保 Vite 绑定到正确的本地地址
+- 新增 cors: true，确保 WebView2 能正常建立跨源连接
+- watch.ignored 补充忽略 node_modules，减少不必要的文件监听开销
+
 ## [V0.0.9] - 2026-04-21
 
 ### 精简模式启动器

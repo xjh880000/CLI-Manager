@@ -21,6 +21,7 @@ interface GitStore {
   loadDiff: (projectPath: string, filePath: string) => Promise<void>;
   clearSelection: () => void;
   clear: () => void;
+  syncProject: (projectPath: string | undefined) => void;
 }
 
 function buildFileTree(files: GitFileChange[]): FileTreeNode[] {
@@ -71,7 +72,7 @@ function buildFileTree(files: GitFileChange[]): FileTreeNode[] {
 }
 
 export const useGitStore = create<GitStore>((set) => ({
-  isOpen: false,
+  isOpen: true,
   width: 320,
   branch: null,
   files: [],
@@ -85,12 +86,14 @@ export const useGitStore = create<GitStore>((set) => ({
   openPanel: () => set({ isOpen: true }),
   closePanel: () => set({ isOpen: false, selectedFile: null, diff: null }),
   togglePanel: () => set((s) => ({ isOpen: !s.isOpen })),
-  setWidth: (width) => set({ width: Math.max(240, Math.min(600, width)) }),
+  setWidth: (width) => set({ width: Math.max(240, Math.min(1400, width)) }),
 
   loadStatus: async (projectPath: string) => {
     set({ loading: true, currentProjectPath: projectPath });
     try {
+      console.log("[GitStore] loadStatus calling backend:", projectPath);
       const payload = await invoke<GitStatusPayload>("git_status", { projectPath });
+      console.log("[GitStore] loadStatus result:", JSON.stringify(payload));
       set({
         branch: payload.branch,
         files: payload.files,
@@ -98,7 +101,7 @@ export const useGitStore = create<GitStore>((set) => ({
         loading: false,
       });
     } catch (err) {
-      console.error("git_status failed:", err);
+      console.error("[GitStore] git_status failed:", err);
       set({ loading: false, isGitRepo: false, files: [], branch: null });
     }
   },
@@ -128,6 +131,38 @@ export const useGitStore = create<GitStore>((set) => ({
       diff: null,
       currentProjectPath: null,
     }),
+
+  syncProject: (projectPath) => {
+    const current = useGitStore.getState();
+    console.log("[GitStore] syncProject called:", { projectPath, currentPath: current.currentProjectPath, isGitRepo: current.isGitRepo });
+    if (current.currentProjectPath === projectPath) {
+      console.log("[GitStore] syncProject: path unchanged, skipping");
+      return; // no change
+    }
+    if (!projectPath) {
+      // tab has no project → clear everything
+      console.log("[GitStore] syncProject: no project path, clearing");
+      set({
+        branch: null,
+        files: [],
+        isGitRepo: true,
+        selectedFile: null,
+        diff: null,
+        currentProjectPath: null,
+      });
+      return;
+    }
+    // project changed → clear old data, then load new
+    console.log("[GitStore] syncProject: path changed, loading status for:", projectPath);
+    set({
+      branch: null,
+      files: [],
+      isGitRepo: true,
+      selectedFile: null,
+      diff: null,
+    });
+    useGitStore.getState().loadStatus(projectPath);
+  },
 }));
 
 export { buildFileTree };

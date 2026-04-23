@@ -37,6 +37,7 @@ function App() {
   const loadHistorySessions = useHistoryStore((s) => s.loadSessions);
   const openHistoryWorkspace = useHistoryStore((s) => s.openHistory);
   const openHistorySession = useHistoryStore((s) => s.openSession);
+  const gitPanelSide = useSettingsStore((s) => s.gitPanelSide);
   const viewMode = useSettingsStore((s) => s.viewMode);
   const [statsOpen, setStatsOpen] = useState(false);
   const restoreWindowWidthRef = useRef<number | null>(null);
@@ -57,7 +58,7 @@ function App() {
       // 4. 加载项目列表
       await useProjectStore.getState().fetchAll();
 
-      // 5. 恢复终端会话
+      // 5. 恢复终端会话（restoreSessions 内部会同步 sessionStore 的 activeSessionId）
       const { projects, projectHealth } = useProjectStore.getState();
       const projectMap = new Map(projects.map((p) => [p.id, p]));
       await useTerminalStore.getState().restoreSessions(projectMap, projectHealth);
@@ -87,12 +88,30 @@ function App() {
     };
   }, []);
 
+  // 每次页面加载（含热加载/Ctrl+R）都确保窗口最大化
+  useEffect(() => {
+    if (!IN_TAURI) return;
+    const appWindow = getCurrentWindow();
+    void (async () => {
+      try {
+        const maximized = await appWindow.isMaximized();
+        if (!maximized) {
+          await appWindow.maximize();
+        }
+      } catch {
+        // ignore
+      }
+    })();
+  }, []);
+
   useEffect(() => {
     if (!IN_TAURI) return;
     const appWindow = getCurrentWindow();
     void (async () => {
       try {
         if (viewMode !== "compact") {
+          // 如果窗口已最大化，不要 setSize（会取消最大化）
+          if (await appWindow.isMaximized()) return;
           if (restoreWindowWidthRef.current && restoreWindowWidthRef.current > COMPACT_WINDOW_WIDTH) {
             await appWindow.setSize(
               new LogicalSize(restoreWindowWidthRef.current, Math.max(window.innerHeight, WINDOW_MIN_HEIGHT))
@@ -191,8 +210,9 @@ function App() {
           <Sidebar onOpenStats={handleOpenStats} />
           <main id="main-content" className="ui-main-shell flex min-w-0 flex-1 flex-col" tabIndex={-1}>
             <div className="flex min-h-0 flex-1">
+              {gitPanelSide === "left" && <GitPanel />}
               <TerminalTabs />
-              <GitPanel />
+              {gitPanelSide === "right" && <GitPanel />}
             </div>
           </main>
         </div>

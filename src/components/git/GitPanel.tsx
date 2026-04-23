@@ -1,44 +1,83 @@
-import { useCallback, useRef } from "react";
-import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows } from "lucide-react";
+import { useCallback, useRef, useEffect, useState } from "react";
+import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check } from "lucide-react";
 import { useGitStore } from "../../stores/gitStore";
+import { useFileTreeStore } from "../../stores/fileTreeStore";
+import { useSettingsStore } from "../../stores/settingsStore";
 import { GitChangesList } from "./GitChangesList";
 import { GitDiffView } from "./GitDiffView";
+import { FileTreeList } from "../fileTree/FileTreeList";
+import { toast } from "sonner";
 
 export function GitPanel() {
   const {
     isOpen,
-    width,
     branch,
     files,
     isGitRepo,
     selectedFile,
     diff,
-    loading,
     diffLoading,
     currentProjectPath,
+    loading,
     closePanel,
-    setWidth,
     loadStatus,
     loadDiff,
     clearSelection,
   } = useGitStore();
 
-  const panelRef = useRef<HTMLDivElement>(null);
+  const {
+    tree,
+    expandedPaths,
+    selectedPath,
+    selectedFileContent,
+    selectedFileSize,
+    contentLoading,
+    loadTree,
+    toggleExpand,
+    selectFile,
+    clearSelection: clearFileSelection,
+    mergeGitStatus,
+  } = useFileTreeStore();
+
+  const gitPanelLeftRatio = useSettingsStore((s) => s.gitPanelLeftRatio);
+  const gitPanelSide = useSettingsStore((s) => s.gitPanelSide);
+  const updateSetting = useSettingsStore((s) => s.update);
+  const isLeftSide = gitPanelSide === "left";
+  const [copied, setCopied] = useState(false);
+
+  // Panel resize (left edge drag) - 拖动改变面板在 flex 容器中的宽度
   const dragging = useRef(false);
   const startX = useRef(0);
   const startWidth = useRef(0);
+  const [panelWidth, setPanelWidth] = useState(500);
 
   const handleDragStart = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
       dragging.current = true;
       startX.current = e.clientX;
-      startWidth.current = width;
+      startWidth.current = panelWidth;
 
       const handleMouseMove = (ev: MouseEvent) => {
         if (!dragging.current) return;
-        const delta = startX.current - ev.clientX;
-        setWidth(startWidth.current + delta);
+        
+        // 根据面板位置决定拖拽方向
+        const delta = isLeftSide 
+          ? ev.clientX - startX.current  // 左侧：向右拖增加宽度
+          : startX.current - ev.clientX;  // 右侧：向左拖增加宽度
+        
+        const maxW = window.innerWidth - 400;
+        const newWidth = Math.max(280, Math.min(maxW, startWidth.current + delta));
+        setPanelWidth(newWidth);
+
+        // 检测是否拖动到屏幕另一侧（超过中心线）
+        const centerX = window.innerWidth / 2;
+        const currentSide = gitPanelSide;
+        if (currentSide === "right" && ev.clientX < centerX - 100) {
+          updateSetting("gitPanelSide", "left");
+        } else if (currentSide === "left" && ev.clientX > centerX + 100) {
+          updateSetting("gitPanelSide", "right");
+        }
       };
 
       const handleMouseUp = () => {
@@ -54,37 +93,138 @@ export function GitPanel() {
       document.addEventListener("mousemove", handleMouseMove);
       document.addEventListener("mouseup", handleMouseUp);
     },
-    [width, setWidth]
+    [panelWidth, gitPanelSide, isLeftSide, updateSetting]
+  );
+
+  // Column divider drag (between git changes and file tree)
+  const contentRef = useRef<HTMLDivElement>(null);
+  const colDragging = useRef(false);
+  const colStartX = useRef(0);
+  const colStartRatio = useRef(0.5);
+
+  const handleColDragStart = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      colDragging.current = true;
+      colStartX.current = e.clientX;
+      colStartRatio.current = gitPanelLeftRatio;
+
+      const handleMouseMove = (ev: MouseEvent) => {
+        if (!colDragging.current || !contentRef.current) return;
+        const rect = contentRef.current.getBoundingClientRect();
+        const delta = ev.clientX - colStartX.current;
+        const newRatio = colStartRatio.current + delta / rect.width;
+        const clamped = Math.max(0.2, Math.min(0.8, newRatio));
+        updateSetting("gitPanelLeftRatio", clamped);
+      };
+
+      const handleMouseUp = () => {
+        colDragging.current = false;
+        document.removeEventListener("mousemove", handleMouseMove);
+        document.removeEventListener("mouseup", handleMouseUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      };
+
+      document.body.style.cursor = "col-resize";
+      document.body.style.userSelect = "none";
+      document.addEventListener("mousemove", handleMouseMove);
+      document.addEventListener("mouseup", handleMouseUp);
+    },
+    [gitPanelLeftRatio, updateSetting]
   );
 
   const handleRefresh = useCallback(() => {
     if (currentProjectPath) {
       loadStatus(currentProjectPath);
+      loadTree(currentProjectPath);
     }
-  }, [currentProjectPath, loadStatus]);
+  }, [currentProjectPath, loadStatus, loadTree]);
 
-  const handleSelectFile = useCallback(
+  // 从 Git changes 列表点击文件 - 显示 diff
+  const handleSelectGitFile = useCallback(
     (filePath: string) => {
       if (currentProjectPath) {
         loadDiff(currentProjectPath, filePath);
+        clearFileSelection(); // 清除文件树选择
       }
     },
-    [currentProjectPath, loadDiff]
+    [currentProjectPath, loadDiff, clearFileSelection]
   );
+
+  // 从文件树点击文件 - 显示文件内容
+  const handleSelectTreeFile = useCallback(
+    (filePath: string) => {
+      selectFile(filePath);
+      clearSelection(); // 清除 Git diff 选择
+    },
+    [selectFile, clearSelection]
+  );
+
+  // 复制文件内容
+  const handleCopyContent = useCallback(() => {
+    if (selectedFileContent) {
+      navigator.clipboard.writeText(selectedFileContent);
+      setCopied(true);
+      toast.success("已复制到剪贴板");
+      setTimeout(() => setCopied(false), 2000);
+    }
+  }, [selectedFileContent]);
+
+  // Load file tree when panel opens
+  useEffect(() => {
+    if (isOpen && currentProjectPath) {
+      loadTree(currentProjectPath);
+    }
+  }, [isOpen, currentProjectPath, loadTree]);
+
+  // 合并 Git 状态到文件树 - 只在 files 变化时触发，避免无限循环
+  useEffect(() => {
+    if (files.length > 0) {
+      mergeGitStatus(files);
+    }
+  }, [files]);
+
+  // ESC 关闭查看面板
+  useEffect(() => {
+    if (!selectedFile && !selectedPath) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (selectedFile) clearSelection();
+        if (selectedPath) clearFileSelection();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [selectedFile, selectedPath, clearSelection, clearFileSelection]);
 
   if (!isOpen) return null;
 
+  const leftPct = `${gitPanelLeftRatio * 100}%`;
+  const rightPct = `${(1 - gitPanelLeftRatio) * 100}%`;
+
   return (
     <div
-      ref={panelRef}
-      className="flex flex-col border-l border-border bg-bg-secondary shrink-0 h-full"
-      style={{ width: `${width}px` }}
+      className="relative flex flex-col border-border bg-bg-secondary h-full"
+      style={{
+        width: `${panelWidth}px`,
+        flexShrink: 0,
+        borderLeft: isLeftSide ? "none" : "1px solid var(--border)",
+        borderRight: isLeftSide ? "1px solid var(--border)" : "none",
+      }}
     >
+      {/* 拖拽手柄 - 根据位置在不同侧 */}
       <div
-        className="absolute left-0 top-0 bottom-0 w-1 cursor-col-resize hover:bg-accent/30 transition-colors z-10"
+        className={`absolute top-0 bottom-0 w-[5px] cursor-col-resize group z-10 flex items-center justify-center hover:bg-accent/30 active:bg-accent/50 transition-colors ${
+          isLeftSide ? "right-0" : "left-0"
+        }`}
         onMouseDown={handleDragStart}
-      />
+      >
+        <div className="w-px h-8 bg-text-tertiary/40 group-hover:bg-accent group-active:bg-accent rounded-full" />
+      </div>
 
+      {/* Header */}
       <div className="flex items-center gap-2 px-3 py-2.5 border-b border-border shrink-0">
         <GitCompareArrows size={14} className="text-text-secondary shrink-0" />
         <span className="text-[12px] font-semibold text-text-primary">Git Changes</span>
@@ -94,6 +234,7 @@ export function GitPanel() {
             {branch}
           </span>
         )}
+        <span className="text-[10px] text-text-tertiary ml-1">{files.length} changed</span>
         <div className="flex items-center gap-1 ml-auto">
           <button
             onClick={handleRefresh}
@@ -121,21 +262,110 @@ export function GitPanel() {
           </p>
         </div>
       ) : (
-        <>
-          <GitChangesList
-            files={files}
-            selectedFile={selectedFile}
-            onSelectFile={handleSelectFile}
-          />
-          {selectedFile && (
-            <GitDiffView
-              filePath={selectedFile}
-              diff={diff}
-              loading={diffLoading}
-              onClose={clearSelection}
+        <div ref={contentRef} className="flex flex-1 min-h-0 overflow-hidden">
+          {/* Left Column: Git Changes */}
+          <div className="flex flex-col min-h-0 overflow-hidden" style={{ width: leftPct, minWidth: 0 }}>
+            <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[11px] text-text-secondary font-medium">
+              <span>Git changes</span>
+              <span className="text-text-tertiary ml-auto">{files.length}</span>
+            </div>
+            <GitChangesList
+              files={files}
+              selectedFile={selectedFile}
+              onSelectFile={handleSelectGitFile}
             />
-          )}
-        </>
+          </div>
+
+          {/* Draggable Divider */}
+          <div
+            className="w-[5px] shrink-0 cursor-col-resize group flex items-center justify-center hover:bg-accent/30 active:bg-accent/50 transition-colors"
+            onMouseDown={handleColDragStart}
+          >
+            <div className="w-px h-8 bg-text-tertiary/40 group-hover:bg-accent group-active:bg-accent rounded-full" />
+          </div>
+
+          {/* Right Column: File Tree */}
+          <div className="flex flex-col min-h-0 overflow-hidden" style={{ width: rightPct, minWidth: 0 }}>
+            <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[11px] text-text-secondary font-medium">
+              <span>所有文件</span>
+            </div>
+            {tree.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
+                <FileCode2 size={20} className="mb-2 opacity-40" />
+                <span>No files</span>
+              </div>
+            ) : (
+              <FileTreeList
+                tree={tree}
+                selectedPath={selectedPath}
+                expandedPaths={expandedPaths}
+                onSelectFile={handleSelectTreeFile}
+                onToggleExpand={toggleExpand}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Diff View (bottom, when Git file selected) */}
+      {selectedFile && (
+        <div className="border-t border-border" style={{ maxHeight: "45%" }}>
+          <GitDiffView
+            filePath={selectedFile}
+            diff={diff}
+            loading={diffLoading}
+            onClose={clearSelection}
+          />
+        </div>
+      )}
+
+      {/* File Content View (bottom, when tree file selected) */}
+      {selectedPath && (
+        <div className="border-t border-border flex flex-col" style={{ maxHeight: "45%" }}>
+          <div className="flex items-center gap-2 px-3 py-1.5 border-b border-border shrink-0">
+            <FileText size={12} className="text-text-secondary" />
+            <span className="text-[11px] font-medium text-text-primary truncate flex-1">
+              {selectedPath.split(/[/\\]/).pop()}
+            </span>
+            {selectedFileSize !== null && (
+              <span className="text-[10px] text-text-tertiary">
+                {selectedFileSize > 1024
+                  ? `${(selectedFileSize / 1024).toFixed(1)} KB`
+                  : `${selectedFileSize} B`}
+              </span>
+            )}
+            <button
+              onClick={handleCopyContent}
+              disabled={!selectedFileContent}
+              className="p-1 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
+              title="复制内容"
+            >
+              {copied ? <Check size={12} className="text-green-500" /> : <Copy size={12} />}
+            </button>
+            <button
+              onClick={clearFileSelection}
+              className="p-1 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
+              title="关闭"
+            >
+              <X size={12} />
+            </button>
+          </div>
+          <div className="flex-1 overflow-auto bg-bg-primary">
+            {contentLoading ? (
+              <div className="flex items-center justify-center py-4">
+                <Loader2 size={16} className="animate-spin text-text-tertiary" />
+              </div>
+            ) : selectedFileContent ? (
+              <pre className="text-[11px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
+                {selectedFileContent}
+              </pre>
+            ) : (
+              <div className="flex items-center justify-center py-4 text-text-tertiary text-[12px]">
+                无法读取文件内容
+              </div>
+            )}
+          </div>
+        </div>
       )}
     </div>
   );

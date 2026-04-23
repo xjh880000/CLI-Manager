@@ -12,7 +12,6 @@ import { CommandHistoryPanel } from "./CommandHistoryPanel";
 import { HistoryWorkspace } from "./HistoryWorkspace";
 import { openWindowsTerminal } from "../lib/externalTerminal";
 import { Terminal, Plus, Search } from "./icons";
-import { GitCompareArrows } from "lucide-react";
 import { EmptyState } from "./ui/EmptyState";
 import { useHistoryStore } from "../stores/historyStore";
 import { Portal } from "./ui/Portal";
@@ -78,8 +77,9 @@ function SortableTab({ id, title, isActive, status, onActivate, onClose, onConte
 }
 
 export function TerminalTabs() {
-  const { sessions, activeSessionId, sessionStatuses, splits, setActive, closeSession, createSession, reorderSessions, splitTerminal, unsplitTerminal } = useTerminalStore();
+  const { sessions, activeSessionId, sessionStatuses, splits, loaded, setActive, closeSession, createSession, reorderSessions, splitTerminal, unsplitTerminal } = useTerminalStore();
   const projects = useProjectStore((s) => s.projects);
+  const projectHealth = useProjectStore((s) => s.projectHealth);
   const useExternalTerminal = useSettingsStore((s) => s.useExternalTerminal);
   const fontSize = useSettingsStore((s) => s.fontSize);
   const fontFamily = useSettingsStore((s) => s.fontFamily);
@@ -90,13 +90,32 @@ export function TerminalTabs() {
   const darkThemePalette = useSettingsStore((s) => s.darkThemePalette);
   const historyOpen = useHistoryStore((s) => s.isOpen);
   const toggleHistory = useHistoryStore((s) => s.toggleHistory);
-  const gitOpen = useGitStore((s) => s.isOpen);
-  const toggleGit = useGitStore((s) => s.togglePanel);
-  const loadGitStatus = useGitStore((s) => s.loadStatus);
+  const syncGitProject = useGitStore((s) => s.syncProject);
+  const clearGitSelection = useGitStore((s) => s.clearSelection);
   const [contextMenu, setContextMenu] = useState<null | { sessionId: string; x: number; y: number }>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+
+  // Sync Git panel when active tab changes or sessions/projects load
+  // loaded 为 false 时也要执行（可能是新建终端的情况）
+  useEffect(() => {
+    if (!loaded && sessions.length === 0) return; // 没有会话且未加载完成时等待
+    const activeSession = sessions.find((s) => s.id === activeSessionId);
+    const project = activeSession?.projectId
+      ? projects.find((p) => p.id === activeSession.projectId)
+      : null;
+    console.log("[TerminalTabs] Git sync:", {
+      activeSessionId,
+      projectId: activeSession?.projectId,
+      projectPath: project?.path,
+      sessionsCount: sessions.length,
+      projectsCount: projects.length,
+      loaded,
+    });
+    clearGitSelection();
+    syncGitProject(project?.path);
+  }, [activeSessionId, sessions, projects, loaded]);
 
   const handleDragEnd = useCallback((event: DragEndEvent) => {
     const { active, over } = event;
@@ -112,17 +131,6 @@ export function TerminalTabs() {
     }
     await createSession(undefined, undefined, "Terminal");
   };
-
-  const handleToggleGit = useCallback(() => {
-    const activeSession = sessions.find((s) => s.id === activeSessionId);
-    const project = activeSession?.projectId
-      ? projects.find((p) => p.id === activeSession.projectId)
-      : null;
-    if (project?.path) {
-      loadGitStatus(project.path);
-    }
-    toggleGit();
-  }, [sessions, activeSessionId, projects, loadGitStatus, toggleGit]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -171,7 +179,7 @@ export function TerminalTabs() {
   } as CSSProperties;
 
   return (
-    <div className="ui-terminal-tabs-shell flex h-full min-h-0 flex-col">
+    <div className="ui-terminal-tabs-shell flex h-full min-h-0 flex-col flex-1 min-w-0">
       <div className="ui-terminal-chrome">
         <div className="ui-terminal-tab-scroll flex h-full min-w-0 flex-1 items-center overflow-x-auto px-1.5">
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
@@ -217,15 +225,7 @@ export function TerminalTabs() {
             <Search size={13} strokeWidth={1.8} />
             <span>会话历史</span>
           </button>
-          <button
-            onClick={handleToggleGit}
-            className={`ui-flat-action ui-toolbar-button ${gitOpen ? "ui-primary-action" : ""}`}
-            title="Git Changes"
-            aria-label={gitOpen ? "关闭 Git 面板" : "打开 Git 面板"}
-            aria-expanded={gitOpen}
-          >
-            <GitCompareArrows size={14} strokeWidth={1.5} />
-          </button>
+          {/* Git panel is always visible, no toggle needed */}
         </div>
       </div>
 

@@ -6,3 +6,4 @@ pub mod history;
 pub mod sync;
 pub mod version;
 pub mod git;
+pub mod file_tree;

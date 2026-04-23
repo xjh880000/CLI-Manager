@@ -27,6 +27,7 @@ interface TerminalStore {
   sessionStatuses: Record<string, SessionStatus>;
   statusListeners: Record<string, UnlistenFn>;
   splits: Record<string, SplitState>;
+  loaded: boolean;
   createSession: (projectId?: string, cwd?: string, title?: string, startupCmd?: string, envVars?: Record<string, string>, shell?: string) => Promise<string>;
   closeSession: (id: string) => Promise<void>;
   setActive: (id: string) => void;
@@ -34,7 +35,7 @@ interface TerminalStore {
   splitTerminal: (sessionId: string, direction: "horizontal" | "vertical", cwd?: string, shell?: string) => Promise<void>;
   unsplitTerminal: (sessionId: string) => Promise<void>;
   setSplitRatio: (sessionId: string, ratio: number) => void;
-  restoreSessions: (projectMap: Map<string, Project>, projectHealth: Record<string, boolean>) => Promise<void>;
+  restoreSessions: (projectMap: Map<string, Project>, projectHealth: Record<string, boolean>) => Promise<Record<string, string>>;
 }
 
 // 防止 StrictMode 双重调用
@@ -46,6 +47,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
   sessionStatuses: {},
   statusListeners: {},
   splits: {},
+  loaded: false,
 
   createSession: async (projectId, cwd, title, startupCmd, envVars, shell) => {
     const normalizedInputShell = normalizeShellKey(shell);
@@ -80,6 +82,14 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       envVars,
       startupCmd,
     };
+
+    // 确保 loaded 状态为 true
+    set((state) => ({
+      sessions: [...state.sessions, session],
+      activeSessionId: sessionId,
+      loaded: true,
+      sessionStatuses: { ...state.sessionStatuses, [sessionId]: "running" },
+    }));
 
     const unlisten = await listen<PtyStatusPayload>(`pty-status-${sessionId}`, (event) => {
       const status = event.payload.status as SessionStatus;
@@ -284,7 +294,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
   restoreSessions: async (projectMap, projectHealth) => {
     // 防止 StrictMode 双重调用
-    if (restoreInProgress) return;
+    if (restoreInProgress) return {};
     restoreInProgress = true;
 
     try {
@@ -293,7 +303,10 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       const persistedSplits = sessionStore.splits;
       const persistedActiveId = sessionStore.activeSessionId;
 
-      if (persistedSessions.length === 0) return;
+      if (persistedSessions.length === 0) {
+        set({ loaded: true });
+        return {};
+      }
 
     const restoredSessions: TerminalSession[] = [];
     const restoredStatuses: Record<string, SessionStatus> = {};
@@ -424,6 +437,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       sessionStatuses: restoredStatuses,
       statusListeners: restoredListeners,
       splits: restoredSplits,
+      loaded: true,
     });
 
     // 更新 sessionStore 的持久化数据（使用新 ID）
@@ -459,6 +473,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       if (restoredSessions.length > 0) {
         toast.success(`已恢复 ${restoredSessions.length} 个终端会话`);
       }
+      return newIdMap;
     } finally {
       restoreInProgress = false;
     }

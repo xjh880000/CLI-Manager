@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { X, FileCode2, Loader2 } from "lucide-react";
+import { X, FileCode2, Loader2, ArrowLeft } from "lucide-react";
 
 interface GitDiffViewProps {
   filePath: string;
@@ -60,8 +60,9 @@ export function GitDiffView({ filePath, diff, loading, onClose }: GitDiffViewPro
   const fileName = filePath.split(/[/\\]/).pop() ?? filePath;
 
   return (
-    <div className="flex flex-col border-t border-border" style={{ maxHeight: "45%" }}>
+    <div className="flex flex-col h-full min-h-0">
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border bg-bg-secondary shrink-0">
+        <ArrowLeft size={12} className="cursor-pointer text-text-secondary hover:text-text-primary shrink-0" onClick={onClose} />
         <FileCode2 size={14} className="text-text-secondary shrink-0" />
         <span className="text-[12px] font-medium text-text-primary truncate flex-1">
           {fileName}
