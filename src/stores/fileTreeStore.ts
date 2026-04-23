@@ -22,6 +22,7 @@ export interface FileContentPayload {
   content: string;
   size: number;
   is_binary: boolean;
+  mime_type: string;
 }
 
 interface FileTreeState {
@@ -33,6 +34,7 @@ interface FileTreeState {
   selectedPath: string | null;
   selectedFileContent: string | null;
   selectedFileSize: number | null;
+  selectedMimeType: string | null;
   contentLoading: boolean;
   currentProjectPath: string | null;
 
@@ -76,6 +78,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
   selectedPath: null,
   selectedFileContent: null,
   selectedFileSize: null,
+  selectedMimeType: null,
   contentLoading: false,
   currentProjectPath: null,
 
@@ -114,23 +117,24 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
   },
 
   selectFile: async (path: string) => {
-    set({ selectedPath: path, contentLoading: true, selectedFileContent: null });
+    set({ selectedPath: path, contentLoading: true, selectedFileContent: null, selectedMimeType: null });
     try {
       const payload = await invoke<FileContentPayload>("read_file_content", { filePath: path });
       set({
         selectedFileContent: payload.content,
         selectedFileSize: payload.size,
+        selectedMimeType: payload.mime_type,
         contentLoading: false,
       });
     } catch (err) {
       console.error("read_file_content failed:", err);
-      set({ contentLoading: false, selectedFileContent: null });
+      set({ contentLoading: false, selectedFileContent: null, selectedMimeType: null });
     }
   },
 
-  clearSelection: () => set({ selectedPath: null, selectedFileContent: null, selectedFileSize: null, contentLoading: false }),
+  clearSelection: () => set({ selectedPath: null, selectedFileContent: null, selectedFileSize: null, selectedMimeType: null, contentLoading: false }),
 
-  clear: () => set({ tree: [], rootName: "", selectedPath: null, expandedPaths: new Set(), currentProjectPath: null, selectedFileContent: null }),
+  clear: () => set({ tree: [], rootName: "", selectedPath: null, expandedPaths: new Set(), currentProjectPath: null, selectedFileContent: null, selectedMimeType: null }),
 
   syncProject: (projectPath) => {
     if (!projectPath) {

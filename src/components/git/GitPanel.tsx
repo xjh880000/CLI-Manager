@@ -1,5 +1,5 @@
 import { useCallback, useRef, useEffect, useState } from "react";
-import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight } from "lucide-react";
+import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight, ImageIcon } from "lucide-react";
 import { useGitStore } from "../../stores/gitStore";
 import { useFileTreeStore } from "../../stores/fileTreeStore";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -33,6 +33,7 @@ export function GitPanel() {
     selectedPath,
     selectedFileContent,
     selectedFileSize,
+    selectedMimeType,
     contentLoading,
     loadTree,
     toggleExpand,
@@ -303,7 +304,11 @@ export function GitPanel() {
                   >
                     <ChevronRight size={14} className="rotate-180" />
                   </button>
-                  <FileText size={12} className="text-text-secondary shrink-0" />
+                  {selectedMimeType ? (
+                    <ImageIcon size={12} className="text-text-secondary shrink-0" />
+                  ) : (
+                    <FileText size={12} className="text-text-secondary shrink-0" />
+                  )}
                   <span className="text-[13px] font-medium text-text-primary truncate flex-1">
                     {selectedPath.split(/[/\\]/).pop()}
                   </span>
@@ -316,7 +321,7 @@ export function GitPanel() {
                   )}
                   <button
                     onClick={handleCopyContent}
-                    disabled={!selectedFileContent}
+                    disabled={!selectedFileContent || !!selectedMimeType}
                     className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
                     title="复制内容"
                   >
@@ -329,9 +334,15 @@ export function GitPanel() {
                       <Loader2 size={16} className="animate-spin text-text-tertiary" />
                     </div>
                   ) : selectedFileContent ? (
-                    <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
-                      {selectedFileContent}
-                    </pre>
+                    selectedMimeType ? (
+                      <div className="flex items-center justify-center p-3">
+                        <img src={selectedFileContent} alt={selectedPath} className="max-w-full max-h-full object-contain" />
+                      </div>
+                    ) : (
+                      <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
+                        {selectedFileContent}
+                      </pre>
+                    )
                   ) : (
                     <div className="flex items-center justify-center py-4 text-text-tertiary text-[12px]">
                       无法读取文件内容

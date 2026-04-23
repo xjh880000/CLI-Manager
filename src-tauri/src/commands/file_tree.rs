@@ -22,6 +22,7 @@ pub struct FileContentPayload {
     pub content: String,
     pub size: u64,
     pub is_binary: bool,
+    pub mime_type: String,
 }
 
 fn should_ignore(name: &str, is_dir: bool) -> bool {
@@ -122,21 +123,45 @@ pub fn read_file_content(file_path: String) -> Result<FileContentPayload, String
     }
 
     let size = path.metadata().map(|m| m.len()).unwrap_or(0);
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
 
-    // 检查是否是二进制文件（通过扩展名或尝试读取）
-    let binary_extensions = ["exe", "dll", "so", "dylib", "bin", "png", "jpg", "jpeg", "gif", "ico", "pdf", "zip", "tar", "gz", "rar"];
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let is_binary = binary_extensions.contains(&ext) || size > 1024 * 1024; // > 1MB 视为大文件
+    // 图片扩展名 → 返回 base64 data URL
+    let image_mimes: [(&str, &str); 8] = [
+        ("png", "image/png"),
+        ("jpg", "image/jpeg"),
+        ("jpeg", "image/jpeg"),
+        ("gif", "image/gif"),
+        ("ico", "image/x-icon"),
+        ("svg", "image/svg+xml"),
+        ("webp", "image/webp"),
+        ("bmp", "image/bmp"),
+    ];
 
-    if is_binary {
+    if let Some((_, mime)) = image_mimes.iter().find(|(e, _)| *e == ext) {
+        let bytes = fs::read(path).map_err(|e| format!("读取文件失败: {}", e))?;
+        let data_url = format!("data:{};base64,{}", mime, base64_encode(&bytes));
+        return Ok(FileContentPayload {
+            path: file_path,
+            content: data_url,
+            size,
+            is_binary: true,
+            mime_type: mime.to_string(),
+        });
+    }
+
+    // 其他二进制扩展名
+    let binary_extensions = ["exe", "dll", "so", "dylib", "bin", "pdf", "zip", "tar", "gz", "rar"];
+    if binary_extensions.contains(&ext.as_str()) || size > 1024 * 1024 {
         return Ok(FileContentPayload {
             path: file_path,
             content: format!("[二进制文件或大文件，大小: {} bytes]", size),
             size,
             is_binary: true,
+            mime_type: String::new(),
         });
     }
 
+    // 文本文件
     let content = fs::read_to_string(path).map_err(|e| format!("读取文件失败: {}", e))?;
 
     Ok(FileContentPayload {
@@ -144,5 +169,30 @@ pub fn read_file_content(file_path: String) -> Result<FileContentPayload, String
         content,
         size,
         is_binary: false,
+        mime_type: String::new(),
     })
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut result = Vec::with_capacity((bytes.len() + 2) / 3 * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        result.push(CHARS[((triple >> 18) & 0x3F) as usize]);
+        result.push(CHARS[((triple >> 12) & 0x3F) as usize]);
+        if chunk.len() > 1 {
+            result.push(CHARS[((triple >> 6) & 0x3F) as usize]);
+        } else {
+            result.push(b'=');
+        }
+        if chunk.len() > 2 {
+            result.push(CHARS[(triple & 0x3F) as usize]);
+        } else {
+            result.push(b'=');
+        }
+    }
+    String::from_utf8(result).unwrap()
 }
