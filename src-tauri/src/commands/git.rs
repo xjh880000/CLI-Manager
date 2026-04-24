@@ -23,10 +23,15 @@ pub struct GitDiffPayload {
 }
 
 fn run_git(project_path: &str, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .args(args)
-        .current_dir(project_path)
-        .output()
+    let mut cmd = Command::new("git");
+    cmd.args(args).current_dir(project_path);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let output = cmd.output()
         .map_err(|e| format!("Failed to execute git: {}", e))?;
 
     if !output.status.success() {
@@ -38,10 +43,15 @@ fn run_git(project_path: &str, args: &[&str]) -> Result<String, String> {
 }
 
 fn is_git_repo(project_path: &str) -> bool {
-    Command::new("git")
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .current_dir(project_path)
-        .output()
+    let mut cmd = Command::new("git");
+    cmd.args(["rev-parse", "--is-inside-work-tree"]).current_dir(project_path);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd.output()
         .map(|o| o.status.success())
         .unwrap_or(false)
 }
