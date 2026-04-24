@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import type { GitFileChange, GitFileStatus } from "../lib/types";
 import { useGitStore } from "./gitStore";
+import { useSettingsStore } from "./settingsStore";
 
 export interface FileTreeNode {
   name: string;
@@ -44,6 +45,8 @@ interface FileTreeState {
   togglePanel: () => void;
   loadTree: (projectPath: string) => Promise<void>;
   toggleExpand: (path: string) => void;
+  expandAll: () => void;
+  collapseAll: () => void;
   selectFile: (path: string) => Promise<void>;
   clearSelection: () => void;
   clear: () => void;
@@ -115,11 +118,13 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     set({ loading: true, currentProjectPath: projectPath });
     try {
       const payload = await invoke<FileTreePayload>("list_project_files", { projectPath });
+      // 从 settings 恢复展开状态
+      const savedPaths = useSettingsStore.getState().gitPanelExpandedPaths;
       set({
         tree: payload.children,
         rootName: payload.name,
         loading: false,
-        expandedPaths: new Set<string>(),
+        expandedPaths: new Set<string>(savedPaths),
       });
       // tree 加载后，尝试合并当前 Git 状态
       const gitFiles = useGitStore?.getState?.()?.files;
@@ -142,6 +147,28 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
       next.add(path);
     }
     set({ expandedPaths: next });
+    // 持久化到 settings
+    useSettingsStore.getState().update("gitPanelExpandedPaths", Array.from(next));
+  },
+
+  expandAll: () => {
+    const allDirs = new Set<string>();
+    const collectDirs = (nodes: FileTreeNode[]) => {
+      for (const node of nodes) {
+        if (node.is_dir) {
+          allDirs.add(node.path);
+          collectDirs(node.children);
+        }
+      }
+    };
+    collectDirs(get().tree);
+    set({ expandedPaths: allDirs });
+    useSettingsStore.getState().update("gitPanelExpandedPaths", Array.from(allDirs));
+  },
+
+  collapseAll: () => {
+    set({ expandedPaths: new Set<string>() });
+    useSettingsStore.getState().update("gitPanelExpandedPaths", []);
   },
 
   selectFile: async (path: string) => {

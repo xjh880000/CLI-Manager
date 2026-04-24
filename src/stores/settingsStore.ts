@@ -25,6 +25,7 @@ interface Settings {
   gitPanelLeftRatio: number;
   gitPanelSide: GitPanelSide;
   gitPanelActiveTab: "changes" | "allFiles";
+  gitPanelExpandedPaths: string[];
   useExternalTerminal: boolean;
   debugMode: boolean;
   terminalThemeMode: TerminalThemeMode;
@@ -55,6 +56,7 @@ const DEFAULTS: Settings = {
   gitPanelLeftRatio: 0.5,
   gitPanelSide: "right",
   gitPanelActiveTab: "changes",
+  gitPanelExpandedPaths: [],
   useExternalTerminal: false,
   debugMode: false,
   terminalThemeMode: "follow-app",

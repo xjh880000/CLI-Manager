@@ -1,5 +1,5 @@
 import { useCallback, useRef, useEffect, useState, useMemo } from "react";
-import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight, ImageIcon, ListTree, List } from "lucide-react";
+import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight, ImageIcon, ListTree, List, ChevronsDown, ChevronsRight } from "lucide-react";
 import { useGitStore } from "../../stores/gitStore";
 import { useFileTreeStore } from "../../stores/fileTreeStore";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -38,6 +38,8 @@ export function GitPanel() {
     contentLoading,
     loadTree,
     toggleExpand,
+    expandAll,
+    collapseAll,
     selectFile,
     clearSelection: clearFileSelection,
     mergeGitStatus,
@@ -386,6 +388,25 @@ export function GitPanel() {
                     title="层级树"
                   >
                     <ListTree size={12} />
+                  </button>
+                </div>
+              )}
+              {/* Expand/Collapse all (only for allFiles tab) */}
+              {activeTab === "allFiles" && tree.length > 0 && (
+                <div className="flex items-center gap-0.5 px-2">
+                  <button
+                    onClick={expandAll}
+                    className="p-1 rounded text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
+                    title="展开全部"
+                  >
+                    <ChevronsDown size={12} />
+                  </button>
+                  <button
+                    onClick={collapseAll}
+                    className="p-1 rounded text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary transition-colors"
+                    title="折叠全部"
+                  >
+                    <ChevronsRight size={12} />
                   </button>
                 </div>
               )}
