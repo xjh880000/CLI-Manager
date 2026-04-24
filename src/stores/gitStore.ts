@@ -175,11 +175,6 @@ export const useGitStore = create<GitStore>((set) => ({
       const projectPath = useGitStore.getState().currentProjectPath;
       if (projectPath && useGitStore.getState().isOpen) {
         useGitStore.getState().loadStatus(projectPath);
-        // Also refresh file tree
-        import("./fileTreeStore").then((m) => {
-          const path = useGitStore.getState().currentProjectPath;
-          if (path) m.useFileTreeStore.getState().loadTree(path);
-        });
       }
     }, AUTO_REFRESH_INTERVAL);
   },

@@ -1,4 +1,4 @@
-import { ChevronRight, ChevronDown, Folder, FolderOpen, File, FileCode } from "lucide-react";
+import { ChevronRight, ChevronDown, Folder, FolderOpen } from "lucide-react";
 import type { FileTreeNode } from "../../stores/fileTreeStore";
 
 interface FileTreeNodeProps {
@@ -22,6 +22,269 @@ const gitStatusColors: Record<string, { bg: string; text: string; badge: string 
 function getGitStatusStyle(status?: string) {
   if (!status) return null;
   return gitStatusColors[status] || null;
+}
+
+// 文件类型配置：图标颜色和 SVG
+interface FileTypeInfo {
+  color: string;
+  icon: (props: { size: number }) => React.ReactElement;
+}
+
+const FILE_TYPES: Record<string, FileTypeInfo> = {
+  // TypeScript / JavaScript
+  ts: {
+    color: "#3178c6",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#3178c6" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="8" fontWeight="bold" fontFamily="Arial">TS</text>
+      </svg>
+    ),
+  },
+  tsx: {
+    color: "#61dafb",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#61dafb" />
+        <text x="8" y="11.5" textAnchor="middle" fill="#1a1a1a" fontSize="7" fontWeight="bold" fontFamily="Arial">TSX</text>
+      </svg>
+    ),
+  },
+  js: {
+    color: "#f7df1e",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#f7df1e" />
+        <text x="8" y="11.5" textAnchor="middle" fill="#1a1a1a" fontSize="8" fontWeight="bold" fontFamily="Arial">JS</text>
+      </svg>
+    ),
+  },
+  jsx: {
+    color: "#61dafb",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#61dafb" />
+        <text x="8" y="11.5" textAnchor="middle" fill="#1a1a1a" fontSize="7" fontWeight="bold" fontFamily="Arial">JSX</text>
+      </svg>
+    ),
+  },
+  // Rust
+  rs: {
+    color: "#dea584",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#dea584" />
+        <text x="8" y="11.5" textAnchor="middle" fill="#1a1a1a" fontSize="8" fontWeight="bold" fontFamily="Arial">RS</text>
+      </svg>
+    ),
+  },
+  // Python
+  py: {
+    color: "#3776ab",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#3776ab" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="8" fontWeight="bold" fontFamily="Arial">PY</text>
+      </svg>
+    ),
+  },
+  // Go
+  go: {
+    color: "#00add8",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#00add8" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="8" fontWeight="bold" fontFamily="Arial">GO</text>
+      </svg>
+    ),
+  },
+  // Markdown
+  md: {
+    color: "#519aba",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#519aba" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">MD</text>
+      </svg>
+    ),
+  },
+  // JSON
+  json: {
+    color: "#f7df1e",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#f7df1e" />
+        <text x="8" y="11.5" textAnchor="middle" fill="#1a1a1a" fontSize="7" fontWeight="bold" fontFamily="Arial">{ }</text>
+      </svg>
+    ),
+  },
+  // YAML / TOML
+  yaml: {
+    color: "#cb171e",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#cb171e" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">YML</text>
+      </svg>
+    ),
+  },
+  yml: {
+    color: "#cb171e",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#cb171e" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">YML</text>
+      </svg>
+    ),
+  },
+  toml: {
+    color: "#9c4221",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#9c4221" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">TML</text>
+      </svg>
+    ),
+  },
+  // HTML
+  html: {
+    color: "#e34c26",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#e34c26" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">HTML</text>
+      </svg>
+    ),
+  },
+  // CSS
+  css: {
+    color: "#1572b6",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#1572b6" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">CSS</text>
+      </svg>
+    ),
+  },
+  // Images
+  png: {
+    color: "#a074c4",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#a074c4" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">PNG</text>
+      </svg>
+    ),
+  },
+  jpg: {
+    color: "#a074c4",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#a074c4" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">JPG</text>
+      </svg>
+    ),
+  },
+  jpeg: {
+    color: "#a074c4",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#a074c4" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">JPG</text>
+      </svg>
+    ),
+  },
+  svg: {
+    color: "#ffb13b",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#ffb13b" />
+        <text x="8" y="11.5" textAnchor="middle" fill="#1a1a1a" fontSize="7" fontWeight="bold" fontFamily="Arial">SVG</text>
+      </svg>
+    ),
+  },
+  gif: {
+    color: "#a074c4",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#a074c4" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">GIF</text>
+      </svg>
+    ),
+  },
+  // Config / Lock
+  lock: {
+    color: "#666",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#666" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">LK</text>
+      </svg>
+    ),
+  },
+  // Shell
+  sh: {
+    color: "#89e051",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#89e051" />
+        <text x="8" y="11.5" textAnchor="middle" fill="#1a1a1a" fontSize="7" fontWeight="bold" fontFamily="Arial">SH</text>
+      </svg>
+    ),
+  },
+  bash: {
+    color: "#89e051",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#89e051" />
+        <text x="8" y="11.5" textAnchor="middle" fill="#1a1a1a" fontSize="7" fontWeight="bold" fontFamily="Arial">SH</text>
+      </svg>
+    ),
+  },
+  // Docker
+  dockerfile: {
+    color: "#2496ed",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#2496ed" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">DK</text>
+      </svg>
+    ),
+  },
+  // Git
+  gitignore: {
+    color: "#f14e32",
+    icon: ({ size }) => (
+      <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+        <rect width="16" height="16" rx="2" fill="#f14e32" />
+        <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">GI</text>
+      </svg>
+    ),
+  },
+};
+
+// 默认文件图标
+const defaultFileIcon: FileTypeInfo = {
+  color: "#6c7086",
+  icon: ({ size }) => (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none">
+      <rect width="16" height="16" rx="2" fill="#6c7086" />
+      <text x="8" y="11.5" textAnchor="middle" fill="white" fontSize="7" fontWeight="bold" fontFamily="Arial">TXT</text>
+    </svg>
+  ),
+};
+
+function getFileTypeInfo(filename: string): FileTypeInfo {
+  const lower = filename.toLowerCase();
+
+  // 特殊文件名
+  if (lower === "dockerfile") return FILE_TYPES.dockerfile;
+  if (lower === ".gitignore") return FILE_TYPES.gitignore;
+  if (lower === "package-lock.json" || lower.endsWith(".lock")) return FILE_TYPES.lock;
+
+  // 扩展名匹配
+  const ext = lower.split(".").pop() || "";
+  return FILE_TYPES[ext] || defaultFileIcon;
 }
 
 function FileTreeNodeItem({
@@ -53,11 +316,11 @@ function FileTreeNodeItem({
             <ChevronRight size={10} className="shrink-0 text-text-tertiary" />
           )}
           {isExpanded ? (
-            <FolderOpen size={12} className="shrink-0 text-text-secondary" />
+            <FolderOpen size={14} className="shrink-0 text-[#dcb67a]" />
           ) : (
-            <Folder size={12} className="shrink-0 text-text-secondary" />
+            <Folder size={14} className="shrink-0 text-[#dcb67a]" />
           )}
-          <span className="truncate text-text-primary">{node.name}</span>
+          <span className="truncate text-text-primary font-medium">{node.name}</span>
           {childCount > 0 && (
             <span className="ml-auto text-[11px] text-text-tertiary shrink-0">{childCount}</span>
           )}
@@ -82,23 +345,25 @@ function FileTreeNodeItem({
   }
 
   // 文件节点
+  const filename = node.name.split(/[/\\]/).pop() || node.name;
+  const fileInfo = getFileTypeInfo(filename);
+  const FileIcon = fileInfo.icon;
+
   return (
     <div
-      className={`flex items-center gap-1 px-2 py-0.5 cursor-pointer rounded text-[13px] select-none group ${
+      className={`flex items-center gap-1.5 px-2 py-0.5 cursor-pointer rounded text-[13px] select-none group ${
         isSelected ? "bg-accent/15 text-accent" : gitStyle?.bg || "hover:bg-bg-tertiary"
       }`}
       style={{ paddingLeft: `${depth * 12 + 6}px` }}
       onClick={() => onSelectFile(node.path)}
     >
       <span className="w-2.5 shrink-0" />
-      {node.path.endsWith('.ts') || node.path.endsWith('.tsx') || node.path.endsWith('.js') || node.path.endsWith('.jsx') ? (
-        <FileCode size={12} className={`shrink-0 ${gitStyle?.text || "text-text-tertiary"}`} />
-      ) : (
-        <File size={12} className={`shrink-0 ${gitStyle?.text || "text-text-tertiary"}`} />
-      )}
+      <span className="shrink-0">
+        <FileIcon size={14} />
+      </span>
       <span className={`truncate flex-1 ${gitStyle?.text || "text-text-primary"}`}>{node.name}</span>
       {gitStyle && (
-        <span className={`shrink-0 text-[11px] font-bold px-1 rounded ${gitStyle.bg} ${gitStyle.text}`}>
+        <span className={`shrink-0 text-[10px] font-bold px-1 rounded ${gitStyle.bg} ${gitStyle.text}`}>
           {gitStyle.badge}
         </span>
       )}

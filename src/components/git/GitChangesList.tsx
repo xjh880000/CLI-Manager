@@ -1,16 +1,11 @@
-import { useState, useMemo } from "react";
+import { useMemo } from "react";
 import {
-  ChevronRight,
-  ChevronDown,
   FileCode2,
   FilePlus,
   FileMinus,
   FileEdit,
-  Folder,
-  FolderOpen,
 } from "lucide-react";
-import type { FileTreeNode, GitFileStatus } from "../../lib/types";
-import { buildFileTree } from "../../stores/gitStore";
+import type { GitFileStatus } from "../../lib/types";
 
 interface GitChangesListProps {
   files: import("../../lib/types").GitFileChange[];
@@ -27,99 +22,45 @@ const STATUS_COLORS: Record<GitFileStatus, string> = {
   copied: "#a78bfa",
 };
 
+const STATUS_ORDER: GitFileStatus[] = ["modified", "added", "deleted", "renamed", "untracked", "copied"];
+
 function getFileIcon(status?: GitFileStatus) {
   switch (status) {
     case "added":
-      return <FilePlus size={14} style={{ color: STATUS_COLORS.added }} />;
+      return <FilePlus size={13} style={{ color: STATUS_COLORS.added }} />;
     case "deleted":
-      return <FileMinus size={14} style={{ color: STATUS_COLORS.deleted }} />;
+      return <FileMinus size={13} style={{ color: STATUS_COLORS.deleted }} />;
     case "renamed":
     case "copied":
-      return <FileCode2 size={14} style={{ color: STATUS_COLORS[status] }} />;
+      return <FileCode2 size={13} style={{ color: STATUS_COLORS[status] }} />;
     default:
-      return <FileEdit size={14} style={{ color: STATUS_COLORS.modified }} />;
+      return <FileEdit size={13} style={{ color: STATUS_COLORS.modified }} />;
   }
 }
 
-interface TreeNodeProps {
-  node: FileTreeNode;
-  depth: number;
-  selectedFile: string | null;
-  onSelectFile: (filePath: string) => void;
-}
-
-function TreeNodeItem({ node, depth, selectedFile, onSelectFile }: TreeNodeProps) {
-  const [expanded, setExpanded] = useState(true);
-
-  if (node.isDir) {
-    const childCount = node.children?.length ?? 0;
-    return (
-      <div>
-        <div
-          className="flex items-center gap-1.5 px-2 py-1 cursor-pointer hover:bg-bg-tertiary rounded text-[13px] select-none"
-          style={{ paddingLeft: `${depth * 12 + 8}px` }}
-          onClick={() => setExpanded(!expanded)}
-        >
-          {expanded ? (
-            <ChevronDown size={12} className="shrink-0 text-text-tertiary" />
-          ) : (
-            <ChevronRight size={12} className="shrink-0 text-text-tertiary" />
-          )}
-          {expanded ? (
-            <FolderOpen size={14} className="shrink-0 text-text-secondary" />
-          ) : (
-            <Folder size={14} className="shrink-0 text-text-secondary" />
-          )}
-          <span className="truncate text-text-primary font-medium">{node.name}</span>
-          <span className="ml-auto text-[11px] text-text-tertiary shrink-0">
-            {childCount}
-          </span>
-        </div>
-        {expanded && node.children && (
-          <div>
-            {node.children.map((child) => (
-              <TreeNodeItem
-                key={child.name}
-                node={child}
-                depth={depth + 1}
-                selectedFile={selectedFile}
-                onSelectFile={onSelectFile}
-              />
-            ))}
-          </div>
-        )}
-      </div>
-    );
+function getStatusLabel(status?: GitFileStatus): string {
+  switch (status) {
+    case "modified": return "M";
+    case "added": return "A";
+    case "deleted": return "D";
+    case "renamed": return "R";
+    case "untracked": return "U";
+    case "copied": return "C";
+    default: return "?";
   }
-
-  const isSelected = selectedFile === node.filePath;
-  return (
-    <div
-      className={`flex items-center gap-1.5 px-2 py-1 cursor-pointer rounded text-[13px] select-none ${
-        isSelected ? "bg-accent/15 text-accent" : "hover:bg-bg-tertiary text-text-primary"
-      }`}
-      style={{ paddingLeft: `${depth * 12 + 8}px` }}
-      onClick={() => node.filePath && onSelectFile(node.filePath)}
-    >
-      <span className="w-3 shrink-0" />
-      {getFileIcon(node.status)}
-      <span className="truncate flex-1">{node.name}</span>
-      {(node.additions ?? 0) > 0 && (
-        <span className="text-[11px] font-mono shrink-0" style={{ color: "var(--success)" }}>
-          +{node.additions}
-        </span>
-      )}
-      {(node.deletions ?? 0) > 0 && (
-        <span className="text-[11px] font-mono shrink-0" style={{ color: "var(--danger)" }}>
-          -{node.deletions}
-        </span>
-      )}
-    </div>
-  );
 }
 
 export function GitChangesList({ files, selectedFile, onSelectFile }: GitChangesListProps) {
-  const tree = useMemo(() => buildFileTree(files), [files]);
+  const sortedFiles = useMemo(() => {
+    return [...files].sort((a, b) => {
+      const aIdx = STATUS_ORDER.indexOf(a.status);
+      const bIdx = STATUS_ORDER.indexOf(b.status);
+      const aOrder = aIdx >= 0 ? aIdx : STATUS_ORDER.length;
+      const bOrder = bIdx >= 0 ? bIdx : STATUS_ORDER.length;
+      if (aOrder !== bOrder) return aOrder - bOrder;
+      return a.path.localeCompare(b.path);
+    });
+  }, [files]);
 
   if (files.length === 0) {
     return (
@@ -131,16 +72,51 @@ export function GitChangesList({ files, selectedFile, onSelectFile }: GitChanges
   }
 
   return (
-    <div className="overflow-y-auto overflow-x-hidden flex-1 py-1">
-      {tree.map((node) => (
-        <TreeNodeItem
-          key={node.name}
-          node={node}
-          depth={0}
-          selectedFile={selectedFile}
-          onSelectFile={onSelectFile}
-        />
-      ))}
+    <div className="overflow-y-auto overflow-x-hidden flex-1 py-0.5">
+      {sortedFiles.map((file) => {
+        const isSelected = selectedFile === file.path;
+        const fileName = file.path.split(/[/\\]/).pop() || file.path;
+        const dirPath = file.path.includes("/") || file.path.includes("\\")
+          ? file.path.replace(/[/\\][^/\\]+$/, "").split(/[/\\]/).slice(-2).join(" / ")
+          : "";
+        return (
+          <div
+            key={file.path}
+            className={`flex items-center gap-1.5 px-2 py-[3px] cursor-pointer rounded text-[12px] select-none ${
+              isSelected ? "bg-accent/15 text-accent" : "hover:bg-bg-tertiary text-text-primary"
+            }`}
+            onClick={() => onSelectFile(file.path)}
+            title={file.path}
+          >
+            {getFileIcon(file.status)}
+            <span className="truncate flex-1 min-w-0">
+              <span className="font-medium">{fileName}</span>
+              {dirPath && (
+                <span className="text-text-tertiary ml-1.5 text-[11px]">{dirPath}</span>
+              )}
+            </span>
+            <span
+              className="shrink-0 text-[10px] font-bold w-4 h-4 flex items-center justify-center rounded"
+              style={{
+                backgroundColor: file.status ? `${STATUS_COLORS[file.status]}20` : undefined,
+                color: file.status ? STATUS_COLORS[file.status] : undefined,
+              }}
+            >
+              {getStatusLabel(file.status)}
+            </span>
+            {(file.additions ?? 0) > 0 && (
+              <span className="text-[10px] font-mono shrink-0" style={{ color: "var(--success)" }}>
+                +{file.additions}
+              </span>
+            )}
+            {(file.deletions ?? 0) > 0 && (
+              <span className="text-[10px] font-mono shrink-0" style={{ color: "var(--danger)" }}>
+                -{file.deletions}
+              </span>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

@@ -1,5 +1,5 @@
-import { useCallback, useRef, useEffect, useState } from "react";
-import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight, ImageIcon } from "lucide-react";
+import { useCallback, useRef, useEffect, useState, useMemo } from "react";
+import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight, ImageIcon, ListTree, List } from "lucide-react";
 import { useGitStore } from "../../stores/gitStore";
 import { useFileTreeStore } from "../../stores/fileTreeStore";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -7,6 +7,7 @@ import { GitChangesList } from "./GitChangesList";
 import { GitDiffView } from "./GitDiffView";
 import { FileTreeList } from "../fileTree/FileTreeList";
 import { toast } from "sonner";
+import type { FileTreeNode } from "../../stores/fileTreeStore";
 
 export function GitPanel() {
   const {
@@ -47,6 +48,45 @@ export function GitPanel() {
   const updateSetting = useSettingsStore((s) => s.update);
   const isLeftSide = gitPanelSide === "left";
   const [copied, setCopied] = useState(false);
+  const activeTab = useSettingsStore((s) => s.gitPanelActiveTab);
+  const [changesViewMode, setChangesViewMode] = useState<"flat" | "tree">("flat");
+
+  // 构建 Git 变更文件的层级树
+  const changesTree = useMemo(() => {
+    if (files.length === 0) return [];
+    const root: FileTreeNode[] = [];
+    for (const file of files) {
+      const parts = file.path.replace(/\\/g, "/").split("/");
+      let current = root;
+      for (let i = 0; i < parts.length; i++) {
+        const part = parts[i];
+        const isLast = i === parts.length - 1;
+        const existing = current.find((n) => n.name === part);
+        if (existing) {
+          if (isLast) {
+            existing.gitStatus = file.status;
+            existing.additions = file.additions;
+            existing.deletions = file.deletions;
+          } else {
+            current = existing.children;
+          }
+        } else {
+          const node: FileTreeNode = {
+            name: part,
+            path: parts.slice(0, i + 1).join("/"),
+            is_dir: !isLast,
+            children: [],
+            gitStatus: isLast ? file.status : undefined,
+            additions: isLast ? file.additions : undefined,
+            deletions: isLast ? file.deletions : undefined,
+          };
+          current.push(node);
+          current = node.children;
+        }
+      }
+    }
+    return root;
+  }, [files]);
 
   // Panel resize (left edge drag) - 拖动改变面板在 flex 容器中的宽度
   const dragging = useRef(false);
@@ -270,10 +310,11 @@ export function GitPanel() {
         </div>
       ) : (
         <div ref={contentRef} className="flex flex-1 min-h-0 overflow-hidden">
-          {/* Left Column: Git Changes */}
+          {/* Left Column: Changed Files List (flat) */}
           <div className="flex flex-col min-h-0 overflow-hidden" style={{ width: leftPct, minWidth: 0 }}>
             <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
-              <span>Git changes</span>
+              <List size={12} className="text-text-tertiary shrink-0" />
+              <span>已更改</span>
               <span className="text-text-tertiary ml-auto">{files.length}</span>
             </div>
             <GitChangesList
@@ -291,11 +332,69 @@ export function GitPanel() {
             <div className="w-px h-8 bg-text-tertiary/40 group-hover:bg-accent group-active:bg-accent rounded-full" />
           </div>
 
-          {/* Right Column: File Tree or File Content */}
+          {/* Right Column: Tab Switching (更改 / 所有文件) */}
           <div className="flex flex-col min-h-0 overflow-hidden" style={{ width: rightPct, minWidth: 0 }}>
+            {/* Tab Bar */}
+            <div className="flex items-center border-b border-border shrink-0">
+              <button
+                onClick={() => updateSetting("gitPanelActiveTab", "changes")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium transition-colors border-b-2 ${
+                  activeTab === "changes"
+                    ? "border-accent text-accent"
+                    : "border-transparent text-text-tertiary hover:text-text-secondary"
+                }`}
+              >
+                <GitCompareArrows size={12} />
+                <span>更改</span>
+                {files.length > 0 && (
+                  <span className="text-[10px] px-1 py-0 rounded-full bg-accent/15 text-accent">{files.length}</span>
+                )}
+              </button>
+              <button
+                onClick={() => updateSetting("gitPanelActiveTab", "allFiles")}
+                className={`flex items-center gap-1.5 px-3 py-1.5 text-[12px] font-medium transition-colors border-b-2 ${
+                  activeTab === "allFiles"
+                    ? "border-accent text-accent"
+                    : "border-transparent text-text-tertiary hover:text-text-secondary"
+                }`}
+              >
+                <FileCode2 size={12} />
+                <span>所有文件</span>
+              </button>
+              <div className="flex-1" />
+              {/* View mode toggle (only for changes tab) */}
+              {activeTab === "changes" && files.length > 0 && (
+                <div className="flex items-center gap-0.5 px-2">
+                  <button
+                    onClick={() => setChangesViewMode("flat")}
+                    className={`p-1 rounded transition-colors ${
+                      changesViewMode === "flat"
+                        ? "bg-accent/15 text-accent"
+                        : "text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary"
+                    }`}
+                    title="平铺列表"
+                  >
+                    <List size={12} />
+                  </button>
+                  <button
+                    onClick={() => setChangesViewMode("tree")}
+                    className={`p-1 rounded transition-colors ${
+                      changesViewMode === "tree"
+                        ? "bg-accent/15 text-accent"
+                        : "text-text-tertiary hover:text-text-secondary hover:bg-bg-tertiary"
+                    }`}
+                    title="层级树"
+                  >
+                    <ListTree size={12} />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Tab Content */}
             {selectedPath ? (
               // 文件内容预览（替换文件树）
-              <div className="flex flex-col min-h-0 overflow-hidden">
+              <div className="flex flex-col min-h-0 overflow-hidden flex-1">
                 <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0">
                   <button
                     onClick={clearFileSelection}
@@ -350,12 +449,27 @@ export function GitPanel() {
                   )}
                 </div>
               </div>
+            ) : activeTab === "changes" ? (
+              // 更改 tab - 层级树视图
+              <div className="flex-1 min-h-0 overflow-hidden">
+                {changesTree.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
+                    <GitCompareArrows size={20} className="mb-2 opacity-40" />
+                    <span>没有更改</span>
+                  </div>
+                ) : (
+                  <FileTreeList
+                    tree={changesTree}
+                    selectedPath={selectedPath}
+                    expandedPaths={expandedPaths}
+                    onSelectFile={handleSelectTreeFile}
+                    onToggleExpand={toggleExpand}
+                  />
+                )}
+              </div>
             ) : (
-              // 文件树
-              <>
-                <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
-                  <span>所有文件</span>
-                </div>
+              // 所有文件 tab - 完整文件树
+              <div className="flex-1 min-h-0 overflow-hidden">
                 {tree.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
                     <FileCode2 size={20} className="mb-2 opacity-40" />
@@ -370,7 +484,7 @@ export function GitPanel() {
                     onToggleExpand={toggleExpand}
                   />
                 )}
-              </>
+              </div>
             )}
           </div>
         </div>

@@ -102,8 +102,10 @@ export function TreeNodeItem({ node, depth, density, focusedNodeKey, onFocusNode
           onClick={(e) => actions.onSelectProject(e, p)}
           onDoubleClick={() => actions.onOpenProject(p)}
           onContextMenu={(e) => actions.onContextMenuProject(e, p)}
-          {...listeners}
         >
+          <span className="ui-tree-drag-handle shrink-0 opacity-0 group-hover/item:opacity-40 hover:!opacity-100 cursor-grab active:cursor-grabbing" {...listeners}>
+            <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><circle cx="2" cy="2" r="1.2"/><circle cx="6" cy="2" r="1.2"/><circle cx="2" cy="7" r="1.2"/><circle cx="6" cy="7" r="1.2"/><circle cx="2" cy="12" r="1.2"/><circle cx="6" cy="12" r="1.2"/></svg>
+          </span>
           <span className="ui-tree-leading-icon">
             {status ? (
               <span
@@ -203,8 +205,10 @@ export function TreeNodeItem({ node, depth, density, focusedNodeKey, onFocusNode
           style={{ paddingLeft, paddingRight: compact ? 8 : 10, color: "var(--on-surface-variant)" }}
           onClick={() => actions.toggleCollapsed(g.id)}
           onContextMenu={(e) => actions.onContextMenuGroup(e, g.id, g.name)}
-          {...listeners}
         >
+          <span className="ui-tree-drag-handle shrink-0 opacity-0 group-hover/grp:opacity-40 hover:!opacity-100 cursor-grab active:cursor-grabbing" {...listeners}>
+            <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><circle cx="2" cy="2" r="1.2"/><circle cx="6" cy="2" r="1.2"/><circle cx="2" cy="7" r="1.2"/><circle cx="6" cy="7" r="1.2"/><circle cx="2" cy="12" r="1.2"/><circle cx="6" cy="12" r="1.2"/></svg>
+          </span>
           <span className="ui-tree-chevron inline-flex items-center justify-center">
             <ChevronRight size={12} strokeWidth={2} style={{ transition: "transform 150ms", transform: isOpen ? "rotate(90deg)" : "rotate(0)" }} />
           </span>

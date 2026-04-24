@@ -43,6 +43,14 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // Close terminal works everywhere (including when xterm is focused)
+      if (combo === shortcuts.closeTerminal) {
+        if (viewMode === "compact") return;
+        e.preventDefault();
+        if (activeSessionId) closeSession(activeSessionId);
+        return;
+      }
+
       // Global history search
       if (combo === "Ctrl+K") {
         e.preventDefault();
@@ -75,13 +83,6 @@ export function useKeyboardShortcuts() {
         if (viewMode === "compact") return;
         e.preventDefault();
         createSession(undefined, undefined, "Terminal");
-        return;
-      }
-
-      if (combo === shortcuts.closeTerminal) {
-        if (viewMode === "compact") return;
-        e.preventDefault();
-        if (activeSessionId) closeSession(activeSessionId);
         return;
       }
 

@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import type { GitFileChange } from "../lib/types";
+import type { GitFileChange, GitFileStatus } from "../lib/types";
+import { useGitStore } from "./gitStore";
 
 export interface FileTreeNode {
   name: string;
@@ -51,22 +52,46 @@ interface FileTreeState {
 }
 
 // 将 Git 状态合并到文件树节点
-function mergeGitStatusToNode(node: FileTreeNode, gitFiles: GitFileChange[]): FileTreeNode {
-  // 查找匹配的 Git 文件
-  const gitFile = gitFiles.find(f => f.path === node.path);
+function mergeGitStatusToNode(node: FileTreeNode, gitFiles: GitFileChange[], rootPath: string): FileTreeNode {
+  // 将绝对路径转换为相对路径进行匹配
+  const relativePath = node.path.startsWith(rootPath)
+    ? node.path.slice(rootPath.length).replace(/^[\\/]/, '').replace(/\\/g, '/')
+    : node.path.replace(/\\/g, '/');
 
-  const newNode: FileTreeNode = {
-    ...node,
-    gitStatus: gitFile?.status,
-    additions: gitFile?.additions,
-    deletions: gitFile?.deletions,
-  };
+  // 查找匹配的 Git 文件（支持绝对路径和相对路径匹配）
+  const gitFile = gitFiles.find(f => {
+    const gitPath = f.path.replace(/\\/g, '/');
+    return gitPath === relativePath || node.path.endsWith(gitPath) || gitPath.endsWith(relativePath);
+  });
 
+  // 先递归处理子节点
+  let children = node.children;
   if (node.children.length > 0) {
-    newNode.children = node.children.map(child => mergeGitStatusToNode(child, gitFiles));
+    children = node.children.map(child => mergeGitStatusToNode(child, gitFiles, rootPath));
   }
 
-  return newNode;
+  // 目录节点：如果没有直接匹配的 gitFile，则从子节点继承状态
+  let gitStatus = gitFile?.status;
+  let additions = gitFile?.additions;
+  let deletions = gitFile?.deletions;
+
+  if (node.is_dir && !gitStatus) {
+    const childStatuses = children.filter(c => c.gitStatus).map(c => c.gitStatus as GitFileStatus);
+    if (childStatuses.length > 0) {
+      // 优先显示 modified，否则取第一个子节点的状态
+      gitStatus = childStatuses.includes('modified') ? 'modified' : childStatuses[0];
+      additions = children.reduce((sum, c) => sum + (c.additions ?? 0), 0);
+      deletions = children.reduce((sum, c) => sum + (c.deletions ?? 0), 0);
+    }
+  }
+
+  return {
+    ...node,
+    gitStatus,
+    additions,
+    deletions,
+    children,
+  };
 }
 
 export const useFileTreeStore = create<FileTreeState>((set, get) => ({
@@ -90,16 +115,19 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     set({ loading: true, currentProjectPath: projectPath });
     try {
       const payload = await invoke<FileTreePayload>("list_project_files", { projectPath });
-      const autoExpanded = new Set<string>();
-      for (const child of payload.children) {
-        if (child.is_dir) autoExpanded.add(child.path);
-      }
       set({
         tree: payload.children,
         rootName: payload.name,
         loading: false,
-        expandedPaths: autoExpanded,
+        expandedPaths: new Set<string>(),
       });
+      // tree 加载后，尝试合并当前 Git 状态
+      const gitFiles = useGitStore?.getState?.()?.files;
+      if (gitFiles && gitFiles.length > 0) {
+        const rootPath = projectPath;
+        const mergedTree = payload.children.map(node => mergeGitStatusToNode(node, gitFiles, rootPath));
+        set({ tree: mergedTree });
+      }
     } catch (err) {
       console.error("list_project_files failed:", err);
       set({ loading: false, tree: [], rootName: "" });
@@ -146,8 +174,9 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
 
   mergeGitStatus: (gitFiles) => {
     const currentTree = get().tree;
-    if (currentTree.length === 0) return; // tree 未加载时不合并
-    const mergedTree = currentTree.map(node => mergeGitStatusToNode(node, gitFiles));
+    if (currentTree.length === 0) return;
+    const rootPath = get().currentProjectPath || '';
+    const mergedTree = currentTree.map(node => mergeGitStatusToNode(node, gitFiles, rootPath));
     set({ tree: mergedTree });
   },
 }));

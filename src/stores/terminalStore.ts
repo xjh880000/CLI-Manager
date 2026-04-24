@@ -84,12 +84,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     };
 
     // 确保 loaded 状态为 true
-    set((state) => ({
-      sessions: [...state.sessions, session],
-      activeSessionId: sessionId,
-      loaded: true,
-      sessionStatuses: { ...state.sessionStatuses, [sessionId]: "running" },
-    }));
+    set({ loaded: true });
 
     const unlisten = await listen<PtyStatusPayload>(`pty-status-${sessionId}`, (event) => {
       const status = event.payload.status as SessionStatus;

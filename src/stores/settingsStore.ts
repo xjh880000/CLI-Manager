@@ -24,6 +24,7 @@ interface Settings {
   historySidebarWidth: number;
   gitPanelLeftRatio: number;
   gitPanelSide: GitPanelSide;
+  gitPanelActiveTab: "changes" | "allFiles";
   useExternalTerminal: boolean;
   debugMode: boolean;
   terminalThemeMode: TerminalThemeMode;
@@ -53,6 +54,7 @@ const DEFAULTS: Settings = {
   historySidebarWidth: 300,
   gitPanelLeftRatio: 0.5,
   gitPanelSide: "right",
+  gitPanelActiveTab: "changes",
   useExternalTerminal: false,
   debugMode: false,
   terminalThemeMode: "follow-app",
