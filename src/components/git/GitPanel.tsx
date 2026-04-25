@@ -242,15 +242,24 @@ export function GitPanel() {
     }
   }, [saveFile, currentProjectPath, loadStatus]);
 
-  // 新建文件
+  // 新建文件 - 基于当前选中的目录
   const handleCreateFile = useCallback(async () => {
     if (!newFileName.trim() || !currentProjectPath) return;
+
+    // 确定基础目录
+    let basePath = currentProjectPath;
+    if (selectedPath) {
+      // 如果有选中的文件/目录，使用其所在目录
+      if (selectedPath.includes("/") || selectedPath.includes("\\")) {
+        basePath = selectedPath.replace(/[/\\][^/\\]+$/, "");
+      }
+    }
 
     // 构建完整路径
     let filePath = newFileName.trim();
     if (!filePath.includes("/") && !filePath.includes("\\")) {
-      // 如果只是文件名，放在项目根目录
-      filePath = `${currentProjectPath}/${filePath}`;
+      // 如果只是文件名，放在基础目录下
+      filePath = `${basePath}/${filePath}`;
     } else if (!filePath.startsWith(currentProjectPath)) {
       // 如果是相对路径，拼接项目路径
       filePath = `${currentProjectPath}/${filePath}`;
@@ -266,7 +275,7 @@ export function GitPanel() {
     } else {
       toast.error("创建失败，文件可能已存在");
     }
-  }, [newFileName, currentProjectPath, createFile, loadStatus]);
+  }, [newFileName, currentProjectPath, selectedPath, createFile, loadStatus]);
 
   // Load file tree when panel opens
   useEffect(() => {
@@ -491,7 +500,7 @@ export function GitPanel() {
                     <div className="flex items-center justify-center py-4">
                       <Loader2 size={16} className="animate-spin text-text-tertiary" />
                     </div>
-                  ) : selectedFileContent ? (
+                  ) : selectedFileContent !== null ? (
                     selectedMimeType ? (
                       <div className="flex items-center justify-center p-3">
                         <img src={selectedFileContent} alt={selectedPath} className="max-w-full max-h-full object-contain" />
@@ -506,7 +515,7 @@ export function GitPanel() {
                       />
                     ) : (
                       <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
-                        {selectedFileContent}
+                        {selectedFileContent || ""}
                       </pre>
                     )
                   ) : (

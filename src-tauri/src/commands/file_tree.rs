@@ -199,6 +199,38 @@ pub fn create_file(file_path: String, content: Option<String>) -> Result<(), Str
     Ok(())
 }
 
+#[tauri::command]
+pub fn delete_file(file_path: String) -> Result<(), String> {
+    let path = Path::new(&file_path);
+    if !path.exists() {
+        return Err(format!("文件不存在: {}", file_path));
+    }
+    if path.is_dir() {
+        fs::remove_dir_all(path).map_err(|e| format!("删除目录失败: {}", e))?;
+    } else {
+        fs::remove_file(path).map_err(|e| format!("删除文件失败: {}", e))?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn rename_file(old_path: String, new_path: String) -> Result<(), String> {
+    let old = Path::new(&old_path);
+    let new = Path::new(&new_path);
+    if !old.exists() {
+        return Err(format!("源文件不存在: {}", old_path));
+    }
+    if new.exists() {
+        return Err(format!("目标文件已存在: {}", new_path));
+    }
+    // 确保目标父目录存在
+    if let Some(parent) = new.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+    }
+    fs::rename(old, new).map_err(|e| format!("重命名失败: {}", e))?;
+    Ok(())
+}
+
 fn base64_encode(bytes: &[u8]) -> String {
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut result = Vec::with_capacity((bytes.len() + 2) / 3 * 4);

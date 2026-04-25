@@ -59,6 +59,8 @@ interface FileTreeState {
   setEditContent: (content: string) => void;
   saveFile: () => Promise<boolean>;
   createFile: (filePath: string, content?: string) => Promise<boolean>;
+  deleteFile: (filePath: string) => Promise<boolean>;
+  renameFile: (oldPath: string, newPath: string) => Promise<boolean>;
 }
 
 // 将 Git 状态合并到文件树节点
@@ -251,6 +253,44 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
       return true;
     } catch (err) {
       console.error("create_file failed:", err);
+      return false;
+    }
+  },
+
+  deleteFile: async (filePath: string) => {
+    try {
+      await invoke("delete_file", { filePath });
+      // 刷新文件树
+      const projectPath = get().currentProjectPath;
+      if (projectPath) {
+        await get().loadTree(projectPath);
+      }
+      // 如果删除的是当前选中的文件，清除选择
+      if (get().selectedPath === filePath) {
+        get().clearSelection();
+      }
+      return true;
+    } catch (err) {
+      console.error("delete_file failed:", err);
+      return false;
+    }
+  },
+
+  renameFile: async (oldPath: string, newPath: string) => {
+    try {
+      await invoke("rename_file", { oldPath, newPath });
+      // 刷新文件树
+      const projectPath = get().currentProjectPath;
+      if (projectPath) {
+        await get().loadTree(projectPath);
+      }
+      // 如果重命名的是当前选中的文件，更新选择
+      if (get().selectedPath === oldPath) {
+        set({ selectedPath: newPath });
+      }
+      return true;
+    } catch (err) {
+      console.error("rename_file failed:", err);
       return false;
     }
   },
