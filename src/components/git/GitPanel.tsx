@@ -1,5 +1,5 @@
 import { useCallback, useRef, useEffect, useState, useMemo } from "react";
-import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight, ImageIcon, ListTree, List, ChevronsDown, ChevronsRight } from "lucide-react";
+import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight, ImageIcon, ListTree, List, ChevronsDown, ChevronsRight, FilePlus, Save, Pencil } from "lucide-react";
 import { useGitStore } from "../../stores/gitStore";
 import { useFileTreeStore } from "../../stores/fileTreeStore";
 import { useSettingsStore } from "../../stores/settingsStore";
@@ -36,6 +36,8 @@ export function GitPanel() {
     selectedFileSize,
     selectedMimeType,
     contentLoading,
+    isEditing,
+    editContent,
     loadTree,
     toggleExpand,
     expandAll,
@@ -43,6 +45,11 @@ export function GitPanel() {
     selectFile,
     clearSelection: clearFileSelection,
     mergeGitStatus,
+    startEditing,
+    cancelEditing,
+    setEditContent,
+    saveFile,
+    createFile,
   } = useFileTreeStore();
 
   const gitPanelLeftRatio = useSettingsStore((s) => s.gitPanelLeftRatio);
@@ -52,6 +59,10 @@ export function GitPanel() {
   const [copied, setCopied] = useState(false);
   const activeTab = useSettingsStore((s) => s.gitPanelActiveTab);
   const [changesViewMode, setChangesViewMode] = useState<"flat" | "tree">("flat");
+  const [showNewFileInput, setShowNewFileInput] = useState(false);
+  const [newFileName, setNewFileName] = useState("");
+  const newFileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // 构建 Git 变更文件的层级树
   const changesTree = useMemo(() => {
@@ -105,12 +116,12 @@ export function GitPanel() {
 
       const handleMouseMove = (ev: MouseEvent) => {
         if (!dragging.current) return;
-        
+
         // 根据面板位置决定拖拽方向
-        const delta = isLeftSide 
+        const delta = isLeftSide
           ? ev.clientX - startX.current  // 左侧：向右拖增加宽度
           : startX.current - ev.clientX;  // 右侧：向左拖增加宽度
-        
+
         const maxW = window.innerWidth - 400;
         const newWidth = Math.max(280, Math.min(maxW, startWidth.current + delta));
         setPanelWidth(newWidth);
@@ -212,10 +223,50 @@ export function GitPanel() {
     if (selectedFileContent) {
       navigator.clipboard.writeText(selectedFileContent);
       setCopied(true);
-      toast.success("已复制到剪贴板");
+      toast.success("已复制内容到剪贴板");
       setTimeout(() => setCopied(false), 2000);
     }
   }, [selectedFileContent]);
+
+  // 保存文件
+  const handleSave = useCallback(async () => {
+    const success = await saveFile();
+    if (success) {
+      toast.success("文件已保存");
+      // 刷新 Git 状态
+      if (currentProjectPath) {
+        loadStatus(currentProjectPath);
+      }
+    } else {
+      toast.error("保存失败");
+    }
+  }, [saveFile, currentProjectPath, loadStatus]);
+
+  // 新建文件
+  const handleCreateFile = useCallback(async () => {
+    if (!newFileName.trim() || !currentProjectPath) return;
+
+    // 构建完整路径
+    let filePath = newFileName.trim();
+    if (!filePath.includes("/") && !filePath.includes("\\")) {
+      // 如果只是文件名，放在项目根目录
+      filePath = `${currentProjectPath}/${filePath}`;
+    } else if (!filePath.startsWith(currentProjectPath)) {
+      // 如果是相对路径，拼接项目路径
+      filePath = `${currentProjectPath}/${filePath}`;
+    }
+
+    const success = await createFile(filePath);
+    if (success) {
+      toast.success("文件已创建");
+      setShowNewFileInput(false);
+      setNewFileName("");
+      // 刷新 Git 状态
+      loadStatus(currentProjectPath);
+    } else {
+      toast.error("创建失败，文件可能已存在");
+    }
+  }, [newFileName, currentProjectPath, createFile, loadStatus]);
 
   // Load file tree when panel opens
   useEffect(() => {
@@ -237,16 +288,44 @@ export function GitPanel() {
 
   // ESC 关闭查看面板
   useEffect(() => {
-    if (!selectedFile && !selectedPath) return;
+    if (!selectedFile && !selectedPath && !showNewFileInput) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
-        if (selectedFile) clearSelection();
-        if (selectedPath) clearFileSelection();
+        if (isEditing) {
+          cancelEditing();
+        } else if (showNewFileInput) {
+          setShowNewFileInput(false);
+          setNewFileName("");
+        } else if (selectedFile) {
+          clearSelection();
+        } else if (selectedPath) {
+          clearFileSelection();
+        }
       }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [selectedFile, selectedPath, clearSelection, clearFileSelection]);
+  }, [selectedFile, selectedPath, showNewFileInput, isEditing, clearSelection, clearFileSelection, cancelEditing]);
+
+  // 新建文件输入框自动聚焦
+  useEffect(() => {
+    if (showNewFileInput && newFileInputRef.current) {
+      newFileInputRef.current.focus();
+    }
+  }, [showNewFileInput]);
+
+  // Ctrl+S 保存文件
+  useEffect(() => {
+    if (!isEditing) return;
+    const handler = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "s") {
+        e.preventDefault();
+        handleSave();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [isEditing, handleSave]);
 
   if (!isOpen) return null;
 
@@ -285,6 +364,14 @@ export function GitPanel() {
         )}
         <span className="text-[10px] text-text-tertiary ml-1">{files.length} changed</span>
         <div className="flex items-center gap-1 ml-auto">
+          {/* 新建文件按钮 */}
+          <button
+            onClick={() => setShowNewFileInput(!showNewFileInput)}
+            className="p-1 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
+            title="新建文件"
+          >
+            <FilePlus size={12} />
+          </button>
           <button
             onClick={handleRefresh}
             disabled={loading}
@@ -303,6 +390,35 @@ export function GitPanel() {
         </div>
       </div>
 
+      {/* 新建文件输入框 */}
+      {showNewFileInput && (
+        <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border bg-bg-tertiary/50 shrink-0">
+          <FilePlus size={12} className="text-text-tertiary shrink-0" />
+          <input
+            ref={newFileInputRef}
+            type="text"
+            value={newFileName}
+            onChange={(e) => setNewFileName(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") handleCreateFile();
+              if (e.key === "Escape") {
+                setShowNewFileInput(false);
+                setNewFileName("");
+              }
+            }}
+            placeholder="文件名或路径 (如: src/new-file.ts)"
+            className="flex-1 bg-bg-primary border border-border rounded px-2 py-1 text-[12px] text-text-primary placeholder:text-text-tertiary focus:outline-none focus:border-accent"
+          />
+          <button
+            onClick={handleCreateFile}
+            disabled={!newFileName.trim()}
+            className="px-2 py-1 text-[11px] font-medium rounded bg-accent text-white hover:bg-accent/90 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            创建
+          </button>
+        </div>
+      )}
+
       {!isGitRepo ? (
         <div className="flex flex-col items-center justify-center flex-1 px-4 text-center">
           <GitCompareArrows size={32} className="text-text-tertiary opacity-30 mb-3" />
@@ -312,18 +428,110 @@ export function GitPanel() {
         </div>
       ) : (
         <div ref={contentRef} className="flex flex-1 min-h-0 overflow-hidden">
-          {/* Left Column: Changed Files List (flat) */}
+          {/* Left Column: Changed Files List + File Content Preview */}
           <div className="flex flex-col min-h-0 overflow-hidden" style={{ width: leftPct, minWidth: 0 }}>
-            <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
-              <List size={12} className="text-text-tertiary shrink-0" />
-              <span>已更改</span>
-              <span className="text-text-tertiary ml-auto">{files.length}</span>
-            </div>
-            <GitChangesList
-              files={files}
-              selectedFile={selectedFile}
-              onSelectFile={handleSelectGitFile}
-            />
+            {/* 文件内容预览 - 优先显示 */}
+            {selectedPath ? (
+              <div className="flex flex-col min-h-0 overflow-hidden flex-1">
+                <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0">
+                  <button
+                    onClick={clearFileSelection}
+                    className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
+                    title="返回文件树"
+                  >
+                    <ChevronRight size={14} className="rotate-180" />
+                  </button>
+                  {selectedMimeType ? (
+                    <ImageIcon size={12} className="text-text-secondary shrink-0" />
+                  ) : (
+                    <FileText size={12} className="text-text-secondary shrink-0" />
+                  )}
+                  <span className="text-[12px] font-medium text-text-primary truncate flex-1">
+                    {selectedPath.split(/[/\\]/).pop()}
+                  </span>
+                  {selectedFileSize !== null && (
+                    <span className="text-[10px] text-text-tertiary shrink-0">
+                      {selectedFileSize > 1024
+                        ? `${(selectedFileSize / 1024).toFixed(1)} KB`
+                        : `${selectedFileSize} B`}
+                    </span>
+                  )}
+                  {/* 编辑按钮 */}
+                  {!selectedMimeType && !isEditing && (
+                    <button
+                      onClick={startEditing}
+                      className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
+                      title="编辑文件"
+                    >
+                      <Pencil size={11} />
+                    </button>
+                  )}
+                  {/* 保存按钮 */}
+                  {isEditing && (
+                    <button
+                      onClick={handleSave}
+                      className="p-0.5 rounded hover:bg-accent/20 text-accent transition-colors"
+                      title="保存 (Ctrl+S)"
+                    >
+                      <Save size={11} />
+                    </button>
+                  )}
+                  {/* 复制内容按钮 */}
+                  <button
+                    onClick={handleCopyContent}
+                    disabled={!selectedFileContent || !!selectedMimeType}
+                    className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
+                    title="复制内容"
+                  >
+                    {copied ? <Check size={11} className="text-green-500" /> : <Copy size={11} />}
+                  </button>
+                </div>
+                <div className="flex-1 overflow-auto bg-bg-primary min-h-0">
+                  {contentLoading ? (
+                    <div className="flex items-center justify-center py-4">
+                      <Loader2 size={16} className="animate-spin text-text-tertiary" />
+                    </div>
+                  ) : selectedFileContent ? (
+                    selectedMimeType ? (
+                      <div className="flex items-center justify-center p-3">
+                        <img src={selectedFileContent} alt={selectedPath} className="max-w-full max-h-full object-contain" />
+                      </div>
+                    ) : isEditing ? (
+                      <textarea
+                        ref={textareaRef}
+                        value={editContent}
+                        onChange={(e) => setEditContent(e.target.value)}
+                        className="w-full h-full bg-bg-primary text-text-primary p-3 text-[12px] font-mono leading-relaxed resize-none focus:outline-none"
+                        spellCheck={false}
+                      />
+                    ) : (
+                      <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
+                        {selectedFileContent}
+                      </pre>
+                    )
+                  ) : (
+                    <div className="flex items-center justify-center py-4 text-text-tertiary text-[12px]">
+                      无法读取文件内容
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              /* 已更改文件列表 */
+              <>
+                <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
+                  <List size={12} className="text-text-tertiary shrink-0" />
+                  <span>已更改</span>
+                  <span className="text-text-tertiary ml-auto">{files.length}</span>
+                </div>
+                <GitChangesList
+                  files={files}
+                  selectedFile={selectedFile}
+                  onSelectFile={handleSelectGitFile}
+                  projectPath={currentProjectPath}
+                />
+              </>
+            )}
           </div>
 
           {/* Draggable Divider */}
@@ -413,64 +621,7 @@ export function GitPanel() {
             </div>
 
             {/* Tab Content */}
-            {selectedPath ? (
-              // 文件内容预览（替换文件树）
-              <div className="flex flex-col min-h-0 overflow-hidden flex-1">
-                <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0">
-                  <button
-                    onClick={clearFileSelection}
-                    className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
-                    title="返回文件树"
-                  >
-                    <ChevronRight size={14} className="rotate-180" />
-                  </button>
-                  {selectedMimeType ? (
-                    <ImageIcon size={12} className="text-text-secondary shrink-0" />
-                  ) : (
-                    <FileText size={12} className="text-text-secondary shrink-0" />
-                  )}
-                  <span className="text-[13px] font-medium text-text-primary truncate flex-1">
-                    {selectedPath.split(/[/\\]/).pop()}
-                  </span>
-                  {selectedFileSize !== null && (
-                    <span className="text-[10px] text-text-tertiary shrink-0">
-                      {selectedFileSize > 1024
-                        ? `${(selectedFileSize / 1024).toFixed(1)} KB`
-                        : `${selectedFileSize} B`}
-                    </span>
-                  )}
-                  <button
-                    onClick={handleCopyContent}
-                    disabled={!selectedFileContent || !!selectedMimeType}
-                    className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
-                    title="复制内容"
-                  >
-                    {copied ? <Check size={12} className="text-green-500" /> : <Copy size={12} />}
-                  </button>
-                </div>
-                <div className="flex-1 overflow-auto bg-bg-primary min-h-0">
-                  {contentLoading ? (
-                    <div className="flex items-center justify-center py-4">
-                      <Loader2 size={16} className="animate-spin text-text-tertiary" />
-                    </div>
-                  ) : selectedFileContent ? (
-                    selectedMimeType ? (
-                      <div className="flex items-center justify-center p-3">
-                        <img src={selectedFileContent} alt={selectedPath} className="max-w-full max-h-full object-contain" />
-                      </div>
-                    ) : (
-                      <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
-                        {selectedFileContent}
-                      </pre>
-                    )
-                  ) : (
-                    <div className="flex items-center justify-center py-4 text-text-tertiary text-[12px]">
-                      无法读取文件内容
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : activeTab === "changes" ? (
+            {activeTab === "changes" ? (
               // 更改 tab - 层级树视图
               <div className="flex-1 min-h-0 overflow-hidden">
                 {changesTree.length === 0 ? (
@@ -485,6 +636,7 @@ export function GitPanel() {
                     expandedPaths={expandedPaths}
                     onSelectFile={handleSelectTreeFile}
                     onToggleExpand={toggleExpand}
+                    projectPath={currentProjectPath}
                   />
                 )}
               </div>
@@ -503,6 +655,7 @@ export function GitPanel() {
                     expandedPaths={expandedPaths}
                     onSelectFile={handleSelectTreeFile}
                     onToggleExpand={toggleExpand}
+                    projectPath={currentProjectPath}
                   />
                 )}
               </div>

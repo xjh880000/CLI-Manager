@@ -1,5 +1,7 @@
+import { useState, useCallback } from "react";
 import { ChevronRight, ChevronDown, Folder, FolderOpen } from "lucide-react";
 import type { FileTreeNode } from "../../stores/fileTreeStore";
+import { FileContextMenu } from "../git/FileContextMenu";
 
 interface FileTreeNodeProps {
   node: FileTreeNode;
@@ -8,6 +10,7 @@ interface FileTreeNodeProps {
   expandedPaths: Set<string>;
   onSelectFile: (path: string) => void;
   onToggleExpand: (path: string) => void;
+  onContextMenu: (e: React.MouseEvent, filePath: string) => void;
 }
 
 // Git 状态颜色映射
@@ -294,6 +297,7 @@ function FileTreeNodeItem({
   expandedPaths,
   onSelectFile,
   onToggleExpand,
+  onContextMenu,
 }: FileTreeNodeProps) {
   const isSelected = selectedPath === node.path;
   const isExpanded = expandedPaths.has(node.path);
@@ -309,6 +313,10 @@ function FileTreeNodeItem({
           className={`flex items-center gap-1.5 px-2 py-0.5 cursor-pointer hover:bg-bg-tertiary rounded text-[13px] select-none ${hasGitChanges ? gitStatusColors.modified?.bg || "" : ""}`}
           style={{ paddingLeft: `${depth * 12 + 6}px` }}
           onClick={() => onToggleExpand(node.path)}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onContextMenu(e, node.path);
+          }}
         >
           {isExpanded ? (
             <ChevronDown size={10} className="shrink-0 text-text-tertiary" />
@@ -336,6 +344,7 @@ function FileTreeNodeItem({
                 expandedPaths={expandedPaths}
                 onSelectFile={onSelectFile}
                 onToggleExpand={onToggleExpand}
+                onContextMenu={onContextMenu}
               />
             ))}
           </div>
@@ -356,6 +365,10 @@ function FileTreeNodeItem({
       }`}
       style={{ paddingLeft: `${depth * 12 + 6}px` }}
       onClick={() => onSelectFile(node.path)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onContextMenu(e, node.path);
+      }}
     >
       <span className="w-2.5 shrink-0" />
       <span className="shrink-0">
@@ -383,13 +396,21 @@ export function FileTreeList({
   expandedPaths,
   onSelectFile,
   onToggleExpand,
+  projectPath,
 }: {
   tree: FileTreeNode[];
   selectedPath: string | null;
   expandedPaths: Set<string>;
   onSelectFile: (path: string) => void;
   onToggleExpand: (path: string) => void;
+  projectPath?: string | null;
 }) {
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; filePath: string } | null>(null);
+
+  const handleContextMenu = useCallback((e: React.MouseEvent, filePath: string) => {
+    setContextMenu({ x: e.clientX, y: e.clientY, filePath });
+  }, []);
+
   if (tree.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
@@ -410,8 +431,19 @@ export function FileTreeList({
           expandedPaths={expandedPaths}
           onSelectFile={onSelectFile}
           onToggleExpand={onToggleExpand}
+          onContextMenu={handleContextMenu}
         />
       ))}
+
+      {contextMenu && (
+        <FileContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          filePath={contextMenu.filePath}
+          projectPath={projectPath || null}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   );
 }

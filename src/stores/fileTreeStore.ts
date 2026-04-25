@@ -39,6 +39,8 @@ interface FileTreeState {
   selectedMimeType: string | null;
   contentLoading: boolean;
   currentProjectPath: string | null;
+  isEditing: boolean;
+  editContent: string;
 
   openPanel: () => void;
   closePanel: () => void;
@@ -52,6 +54,11 @@ interface FileTreeState {
   clear: () => void;
   syncProject: (projectPath: string | undefined) => void;
   mergeGitStatus: (gitFiles: GitFileChange[]) => void;
+  startEditing: () => void;
+  cancelEditing: () => void;
+  setEditContent: (content: string) => void;
+  saveFile: () => Promise<boolean>;
+  createFile: (filePath: string, content?: string) => Promise<boolean>;
 }
 
 // 将 Git 状态合并到文件树节点
@@ -109,6 +116,8 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
   selectedMimeType: null,
   contentLoading: false,
   currentProjectPath: null,
+  isEditing: false,
+  editContent: "",
 
   openPanel: () => set({ isOpen: true }),
   closePanel: () => set({ isOpen: false }),
@@ -187,9 +196,9 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     }
   },
 
-  clearSelection: () => set({ selectedPath: null, selectedFileContent: null, selectedFileSize: null, selectedMimeType: null, contentLoading: false }),
+  clearSelection: () => set({ selectedPath: null, selectedFileContent: null, selectedFileSize: null, selectedMimeType: null, contentLoading: false, isEditing: false, editContent: "" }),
 
-  clear: () => set({ tree: [], rootName: "", selectedPath: null, expandedPaths: new Set(), currentProjectPath: null, selectedFileContent: null, selectedMimeType: null }),
+  clear: () => set({ tree: [], rootName: "", selectedPath: null, expandedPaths: new Set(), currentProjectPath: null, selectedFileContent: null, selectedMimeType: null, isEditing: false, editContent: "" }),
 
   syncProject: (projectPath) => {
     if (!projectPath) {
@@ -205,5 +214,44 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     const rootPath = get().currentProjectPath || '';
     const mergedTree = currentTree.map(node => mergeGitStatusToNode(node, gitFiles, rootPath));
     set({ tree: mergedTree });
+  },
+
+  startEditing: () => {
+    const { selectedFileContent } = get();
+    if (selectedFileContent !== null) {
+      set({ isEditing: true, editContent: selectedFileContent });
+    }
+  },
+
+  cancelEditing: () => set({ isEditing: false, editContent: "" }),
+
+  setEditContent: (content: string) => set({ editContent: content }),
+
+  saveFile: async () => {
+    const { selectedPath, editContent } = get();
+    if (!selectedPath) return false;
+    try {
+      await invoke("write_file_content", { filePath: selectedPath, content: editContent });
+      set({ selectedFileContent: editContent, isEditing: false, editContent: "" });
+      return true;
+    } catch (err) {
+      console.error("write_file_content failed:", err);
+      return false;
+    }
+  },
+
+  createFile: async (filePath: string, content?: string) => {
+    try {
+      await invoke("create_file", { filePath, content: content || "" });
+      // 刷新文件树
+      const projectPath = get().currentProjectPath;
+      if (projectPath) {
+        await get().loadTree(projectPath);
+      }
+      return true;
+    } catch (err) {
+      console.error("create_file failed:", err);
+      return false;
+    }
   },
 }));

@@ -201,6 +201,8 @@ pub fn run() {
             commands::git::git_diff,
             commands::file_tree::list_project_files,
             commands::file_tree::read_file_content,
+            commands::file_tree::write_file_content,
+            commands::file_tree::create_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

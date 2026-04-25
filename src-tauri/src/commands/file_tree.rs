@@ -173,6 +173,32 @@ pub fn read_file_content(file_path: String) -> Result<FileContentPayload, String
     })
 }
 
+#[tauri::command]
+pub fn write_file_content(file_path: String, content: String) -> Result<(), String> {
+    let path = Path::new(&file_path);
+    // 确保父目录存在
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+    }
+    fs::write(path, content).map_err(|e| format!("写入文件失败: {}", e))?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn create_file(file_path: String, content: Option<String>) -> Result<(), String> {
+    let path = Path::new(&file_path);
+    if path.exists() {
+        return Err(format!("文件已存在: {}", file_path));
+    }
+    // 确保父目录存在
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+    }
+    let file_content = content.unwrap_or_default();
+    fs::write(path, file_content).map_err(|e| format!("创建文件失败: {}", e))?;
+    Ok(())
+}
+
 fn base64_encode(bytes: &[u8]) -> String {
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut result = Vec::with_capacity((bytes.len() + 2) / 3 * 4);

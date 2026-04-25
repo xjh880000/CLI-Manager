@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState, useCallback } from "react";
 import {
   FileCode2,
   FilePlus,
@@ -6,11 +6,13 @@ import {
   FileEdit,
 } from "lucide-react";
 import type { GitFileStatus } from "../../lib/types";
+import { FileContextMenu } from "./FileContextMenu";
 
 interface GitChangesListProps {
   files: import("../../lib/types").GitFileChange[];
   selectedFile: string | null;
   onSelectFile: (filePath: string) => void;
+  projectPath: string | null;
 }
 
 const STATUS_COLORS: Record<GitFileStatus, string> = {
@@ -50,7 +52,9 @@ function getStatusLabel(status?: GitFileStatus): string {
   }
 }
 
-export function GitChangesList({ files, selectedFile, onSelectFile }: GitChangesListProps) {
+export function GitChangesList({ files, selectedFile, onSelectFile, projectPath }: GitChangesListProps) {
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; filePath: string } | null>(null);
+
   const sortedFiles = useMemo(() => {
     return [...files].sort((a, b) => {
       const aIdx = STATUS_ORDER.indexOf(a.status);
@@ -61,6 +65,11 @@ export function GitChangesList({ files, selectedFile, onSelectFile }: GitChanges
       return a.path.localeCompare(b.path);
     });
   }, [files]);
+
+  const handleContextMenu = useCallback((e: React.MouseEvent, filePath: string) => {
+    e.preventDefault();
+    setContextMenu({ x: e.clientX, y: e.clientY, filePath });
+  }, []);
 
   if (files.length === 0) {
     return (
@@ -86,6 +95,7 @@ export function GitChangesList({ files, selectedFile, onSelectFile }: GitChanges
               isSelected ? "bg-accent/15 text-accent" : "hover:bg-bg-tertiary text-text-primary"
             }`}
             onClick={() => onSelectFile(file.path)}
+            onContextMenu={(e) => handleContextMenu(e, file.path)}
             title={file.path}
           >
             {getFileIcon(file.status)}
@@ -117,6 +127,16 @@ export function GitChangesList({ files, selectedFile, onSelectFile }: GitChanges
           </div>
         );
       })}
+
+      {contextMenu && (
+        <FileContextMenu
+          x={contextMenu.x}
+          y={contextMenu.y}
+          filePath={contextMenu.filePath}
+          projectPath={projectPath}
+          onClose={() => setContextMenu(null)}
+        />
+      )}
     </div>
   );
 }

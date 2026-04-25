@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
 import type { GitFileChange, GitStatusPayload, GitDiffPayload, FileTreeNode } from "../lib/types";
+import { useFileTreeStore } from "./fileTreeStore";
 
 interface GitStore {
   isOpen: boolean;
@@ -175,6 +176,8 @@ export const useGitStore = create<GitStore>((set) => ({
       const projectPath = useGitStore.getState().currentProjectPath;
       if (projectPath && useGitStore.getState().isOpen) {
         useGitStore.getState().loadStatus(projectPath);
+        // 同时刷新文件树
+        useFileTreeStore.getState().loadTree(projectPath);
       }
     }, AUTO_REFRESH_INTERVAL);
   },
