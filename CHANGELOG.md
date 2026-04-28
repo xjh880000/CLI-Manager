@@ -1,4 +1,11 @@
 # Changelog
+## [V0.0.11] - 2026-04-28
+
+### 终端标签页快捷切换
+
+- `Ctrl+Tab` / `Ctrl+Shift+Tab` 切换标签页现在全局生效（包括 xterm 终端聚焦时），与 Chrome 行为一致
+- 切换标签后标签栏自动滚动到激活标签位置（smooth + inline center），解决标签过多时切换后不可见的问题
+
 ## [V0.0.10] - 2026-04-26
 
 ### Git Changes 面板功能增强

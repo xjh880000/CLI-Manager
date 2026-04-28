@@ -52,6 +52,7 @@ function SortableTab({ id, title, isActive, status, onActivate, onClose, onConte
       onClick={onActivate}
       onContextMenu={onContextMenu}
       aria-selected={isActive}
+      id={`terminal-tab-${id}`}
       {...attributes}
       {...listeners}
     >
@@ -95,6 +96,15 @@ export function TerminalTabs() {
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
+
+  // Auto-scroll active tab into view
+  useEffect(() => {
+    if (!activeSessionId) return;
+    const el = document.getElementById(`terminal-tab-${activeSessionId}`);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    }
+  }, [activeSessionId]);
 
   // Sync Git panel when active tab changes or sessions/projects load
   // loaded 为 false 时也要执行（可能是新建终端的情况）

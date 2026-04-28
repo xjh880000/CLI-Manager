@@ -51,6 +51,27 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+      // Tab switching works everywhere (including when xterm is focused)
+      if (combo === shortcuts.nextTab) {
+        if (viewMode === "compact") return;
+        e.preventDefault();
+        if (sessions.length < 2) return;
+        const idx = sessions.findIndex((s) => s.id === activeSessionId);
+        const next = (idx + 1) % sessions.length;
+        setActive(sessions[next].id);
+        return;
+      }
+
+      if (combo === shortcuts.prevTab) {
+        if (viewMode === "compact") return;
+        e.preventDefault();
+        if (sessions.length < 2) return;
+        const idx = sessions.findIndex((s) => s.id === activeSessionId);
+        const prev = (idx - 1 + sessions.length) % sessions.length;
+        setActive(sessions[prev].id);
+        return;
+      }
+
       // Global history search
       if (combo === "Ctrl+K") {
         e.preventDefault();
@@ -83,26 +104,6 @@ export function useKeyboardShortcuts() {
         if (viewMode === "compact") return;
         e.preventDefault();
         createSession(undefined, undefined, "Terminal");
-        return;
-      }
-
-      if (combo === shortcuts.nextTab) {
-        if (viewMode === "compact") return;
-        e.preventDefault();
-        if (sessions.length < 2) return;
-        const idx = sessions.findIndex((s) => s.id === activeSessionId);
-        const next = (idx + 1) % sessions.length;
-        setActive(sessions[next].id);
-        return;
-      }
-
-      if (combo === shortcuts.prevTab) {
-        if (viewMode === "compact") return;
-        e.preventDefault();
-        if (sessions.length < 2) return;
-        const idx = sessions.findIndex((s) => s.id === activeSessionId);
-        const prev = (idx - 1 + sessions.length) % sessions.length;
-        setActive(sessions[prev].id);
         return;
       }
     };
