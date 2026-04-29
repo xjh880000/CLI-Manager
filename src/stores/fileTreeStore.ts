@@ -59,6 +59,7 @@ interface FileTreeState {
   setEditContent: (content: string) => void;
   saveFile: () => Promise<boolean>;
   createFile: (filePath: string, content?: string) => Promise<boolean>;
+  createFolder: (folderPath: string) => Promise<boolean>;
   deleteFile: (filePath: string) => Promise<boolean>;
   renameFile: (oldPath: string, newPath: string) => Promise<boolean>;
 }
@@ -253,6 +254,21 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
       return true;
     } catch (err) {
       console.error("create_file failed:", err);
+      return false;
+    }
+  },
+
+  createFolder: async (folderPath: string) => {
+    try {
+      await invoke("create_folder", { folderPath });
+      // 刷新文件树
+      const projectPath = get().currentProjectPath;
+      if (projectPath) {
+        await get().loadTree(projectPath);
+      }
+      return true;
+    } catch (err) {
+      console.error("create_folder failed:", err);
       return false;
     }
   },

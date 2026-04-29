@@ -10,7 +10,7 @@ interface FileTreeNodeProps {
   expandedPaths: Set<string>;
   onSelectFile: (path: string) => void;
   onToggleExpand: (path: string) => void;
-  onContextMenu: (e: React.MouseEvent, filePath: string) => void;
+  onContextMenu: (e: React.MouseEvent, filePath: string, isDir: boolean) => void;
 }
 
 // Git 状态颜色映射
@@ -315,7 +315,7 @@ function FileTreeNodeItem({
           onClick={() => onToggleExpand(node.path)}
           onContextMenu={(e) => {
             e.preventDefault();
-            onContextMenu(e, node.path);
+            onContextMenu(e, node.path, true);
           }}
         >
           {isExpanded ? (
@@ -367,7 +367,7 @@ function FileTreeNodeItem({
       onClick={() => onSelectFile(node.path)}
       onContextMenu={(e) => {
         e.preventDefault();
-        onContextMenu(e, node.path);
+        onContextMenu(e, node.path, false);
       }}
     >
       <span className="w-2.5 shrink-0" />
@@ -405,10 +405,10 @@ export function FileTreeList({
   onToggleExpand: (path: string) => void;
   projectPath?: string | null;
 }) {
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; filePath: string } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; filePath: string; isDir: boolean } | null>(null);
 
-  const handleContextMenu = useCallback((e: React.MouseEvent, filePath: string) => {
-    setContextMenu({ x: e.clientX, y: e.clientY, filePath });
+  const handleContextMenu = useCallback((e: React.MouseEvent, filePath: string, isDir: boolean) => {
+    setContextMenu({ x: e.clientX, y: e.clientY, filePath, isDir });
   }, []);
 
   if (tree.length === 0) {
@@ -441,6 +441,7 @@ export function FileTreeList({
           y={contextMenu.y}
           filePath={contextMenu.filePath}
           projectPath={projectPath || null}
+          isDir={contextMenu.isDir}
           onClose={() => setContextMenu(null)}
         />
       )}

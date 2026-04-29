@@ -203,6 +203,7 @@ pub fn run() {
             commands::file_tree::read_file_content,
             commands::file_tree::write_file_content,
             commands::file_tree::create_file,
+            commands::file_tree::create_folder,
             commands::file_tree::delete_file,
             commands::file_tree::rename_file,
         ])

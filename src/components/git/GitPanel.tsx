@@ -50,6 +50,7 @@ export function GitPanel() {
     setEditContent,
     saveFile,
     createFile,
+    deleteFile,
   } = useFileTreeStore();
 
   const gitPanelLeftRatio = useSettingsStore((s) => s.gitPanelLeftRatio);
@@ -315,6 +316,35 @@ export function GitPanel() {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [selectedFile, selectedPath, showNewFileInput, isEditing, clearSelection, clearFileSelection, cancelEditing]);
+
+  // Delete 键删除选中文件
+  useEffect(() => {
+    const targetPath = selectedPath || selectedFile;
+    if (!targetPath) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Delete" && !isEditing && !showNewFileInput) {
+        const fileName = targetPath.split(/[/\\]/).pop() || targetPath;
+        toast("删除文件?", {
+          description: fileName,
+          action: {
+            label: "确认删除",
+            onClick: async () => {
+              const success = await deleteFile(targetPath);
+              if (success) {
+                toast.success("已删除");
+                if (selectedFile) clearSelection();
+              } else {
+                toast.error("删除失败");
+              }
+            },
+          },
+          duration: 5000,
+        });
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [selectedPath, selectedFile, isEditing, showNewFileInput, deleteFile, clearSelection]);
 
   // 新建文件输入框自动聚焦
   useEffect(() => {
@@ -632,7 +662,7 @@ export function GitPanel() {
             {/* Tab Content */}
             {activeTab === "changes" ? (
               // 更改 tab - 层级树视图
-              <div className="flex-1 min-h-0 overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                 {changesTree.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
                     <GitCompareArrows size={20} className="mb-2 opacity-40" />
@@ -651,7 +681,7 @@ export function GitPanel() {
               </div>
             ) : (
               // 所有文件 tab - 完整文件树
-              <div className="flex-1 min-h-0 overflow-hidden">
+              <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
                 {tree.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
                     <FileCode2 size={20} className="mb-2 opacity-40" />

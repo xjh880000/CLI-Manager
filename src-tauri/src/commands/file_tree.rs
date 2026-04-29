@@ -200,6 +200,16 @@ pub fn create_file(file_path: String, content: Option<String>) -> Result<(), Str
 }
 
 #[tauri::command]
+pub fn create_folder(folder_path: String) -> Result<(), String> {
+    let path = Path::new(&folder_path);
+    if path.exists() {
+        return Err(format!("目录已存在: {}", folder_path));
+    }
+    fs::create_dir_all(path).map_err(|e| format!("创建目录失败: {}", e))?;
+    Ok(())
+}
+
+#[tauri::command]
 pub fn delete_file(file_path: String) -> Result<(), String> {
     let path = Path::new(&file_path);
     if !path.exists() {
