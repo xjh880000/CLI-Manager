@@ -220,41 +220,45 @@ pub async fn history_list_sessions(
     query: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<HistorySessionSummary>, String> {
-    let files = collect_session_files(source.as_deref());
-    let query_lower = query
-        .map(|q| q.trim().to_lowercase())
-        .filter(|q| !q.is_empty());
-    let mut sessions = Vec::new();
+    tokio::task::spawn_blocking(move || {
+        let files = collect_session_files(source.as_deref());
+        let query_lower = query
+            .map(|q| q.trim().to_lowercase())
+            .filter(|q| !q.is_empty());
+        let mut sessions = Vec::new();
 
-    for file_ref in files {
-        let summary = build_session_summary(&file_ref);
-        if let Some(q) = &query_lower {
-            let title = summary.title.to_lowercase();
-            let session_id = summary.session_id.to_lowercase();
-            let project = summary.project_key.to_lowercase();
-            let source_name = summary.source.to_lowercase();
-            let branch = summary
-                .branch
-                .as_ref()
-                .map(|v| v.to_lowercase())
-                .unwrap_or_default();
-            if !title.contains(q)
-                && !session_id.contains(q)
-                && !project.contains(q)
-                && !source_name.contains(q)
-                && !branch.contains(q)
-            {
-                continue;
+        for file_ref in files {
+            let summary = build_session_summary(&file_ref);
+            if let Some(q) = &query_lower {
+                let title = summary.title.to_lowercase();
+                let session_id = summary.session_id.to_lowercase();
+                let project = summary.project_key.to_lowercase();
+                let source_name = summary.source.to_lowercase();
+                let branch = summary
+                    .branch
+                    .as_ref()
+                    .map(|v| v.to_lowercase())
+                    .unwrap_or_default();
+                if !title.contains(q)
+                    && !session_id.contains(q)
+                    && !project.contains(q)
+                    && !source_name.contains(q)
+                    && !branch.contains(q)
+                {
+                    continue;
+                }
             }
+            sessions.push(summary);
         }
-        sessions.push(summary);
-    }
 
-    sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    if let Some(max) = limit {
-        sessions.truncate(max);
-    }
-    Ok(sessions)
+        sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        if let Some(max) = limit {
+            sessions.truncate(max);
+        }
+        Ok(sessions)
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -263,16 +267,20 @@ pub async fn history_get_session(
     source: String,
     project_key: String,
 ) -> Result<HistorySessionDetail, String> {
-    let path = PathBuf::from(&file_path);
-    if !path.exists() {
-        return Err(format!("Session file not found: {file_path}"));
-    }
-    let file_ref = SessionFileRef {
-        source,
-        project_key,
-        path,
-    };
-    build_session_detail(&file_ref)
+    tokio::task::spawn_blocking(move || {
+        let path = PathBuf::from(&file_path);
+        if !path.exists() {
+            return Err(format!("Session file not found: {}", path.to_string_lossy()));
+        }
+        let file_ref = SessionFileRef {
+            source,
+            project_key,
+            path,
+        };
+        build_session_detail(&file_ref)
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -281,49 +289,53 @@ pub async fn history_search(
     source: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<HistorySearchResult>, String> {
-    let normalized_query = query.trim().to_lowercase();
-    if normalized_query.is_empty() {
-        return Ok(Vec::new());
-    }
+    tokio::task::spawn_blocking(move || {
+        let normalized_query = query.trim().to_lowercase();
+        if normalized_query.is_empty() {
+            return Ok(Vec::new());
+        }
 
-    let max_hits = limit.unwrap_or(100).max(1);
-    let files = collect_session_files(source.as_deref());
-    let mut hits = Vec::new();
+        let max_hits = limit.unwrap_or(100).max(1);
+        let files = collect_session_files(source.as_deref());
+        let mut hits = Vec::new();
 
-    for file_ref in files {
-        let detail = match build_session_detail(&file_ref) {
-            Ok(detail) => detail,
-            Err(err) => {
-                debug!(
-                    "history_search skip unreadable file: path={}, err={}",
-                    file_ref.path.to_string_lossy(),
-                    err
-                );
-                continue;
-            }
-        };
+        for file_ref in files {
+            let detail = match build_session_detail(&file_ref) {
+                Ok(detail) => detail,
+                Err(err) => {
+                    debug!(
+                        "history_search skip unreadable file: path={}, err={}",
+                        file_ref.path.to_string_lossy(),
+                        err
+                    );
+                    continue;
+                }
+            };
 
-        for msg in detail.messages {
-            if !msg.content.to_lowercase().contains(&normalized_query) {
-                continue;
-            }
-            hits.push(HistorySearchResult {
-                session_id: detail.session_id.clone(),
-                source: detail.source.clone(),
-                project_key: detail.project_key.clone(),
-                title: detail.title.clone(),
-                file_path: detail.file_path.clone(),
-                role: msg.role,
-                snippet: excerpt(&msg.content, 180),
-                timestamp: msg.timestamp,
-            });
-            if hits.len() >= max_hits {
-                return Ok(hits);
+            for msg in detail.messages {
+                if !msg.content.to_lowercase().contains(&normalized_query) {
+                    continue;
+                }
+                hits.push(HistorySearchResult {
+                    session_id: detail.session_id.clone(),
+                    source: detail.source.clone(),
+                    project_key: detail.project_key.clone(),
+                    title: detail.title.clone(),
+                    file_path: detail.file_path.clone(),
+                    role: msg.role,
+                    snippet: excerpt(&msg.content, 180),
+                    timestamp: msg.timestamp,
+                });
+                if hits.len() >= max_hits {
+                    return Ok(hits);
+                }
             }
         }
-    }
 
-    Ok(hits)
+        Ok(hits)
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -335,101 +347,105 @@ pub async fn history_list_prompts(
     query: Option<String>,
     limit: Option<usize>,
 ) -> Result<Vec<HistoryPromptItem>, String> {
-    let scope = scope
-        .as_deref()
-        .map(|v| v.trim().to_lowercase())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "global".to_string());
-    let target_project = project_key
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty());
-    let target_file = file_path
-        .map(|v| v.trim().replace('\\', "/").to_lowercase())
-        .filter(|v| !v.is_empty());
-    let normalized_query = query
-        .map(|q| q.trim().to_lowercase())
-        .filter(|q| !q.is_empty());
-    let max_items = limit.unwrap_or(200).clamp(1, 2000);
-    let files = collect_session_files(source.as_deref());
-    let mut prompts = Vec::new();
+    tokio::task::spawn_blocking(move || {
+        let scope = scope
+            .as_deref()
+            .map(|v| v.trim().to_lowercase())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "global".to_string());
+        let target_project = project_key
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let target_file = file_path
+            .map(|v| v.trim().replace('\\', "/").to_lowercase())
+            .filter(|v| !v.is_empty());
+        let normalized_query = query
+            .map(|q| q.trim().to_lowercase())
+            .filter(|q| !q.is_empty());
+        let max_items = limit.unwrap_or(200).clamp(1, 2000);
+        let files = collect_session_files(source.as_deref());
+        let mut prompts = Vec::new();
 
-    for file_ref in files {
-        if let Some(project) = &target_project {
-            if &file_ref.project_key != project {
-                continue;
-            }
-        }
-
-        if scope == "session" {
-            let Some(target) = target_file.as_ref() else {
-                continue;
-            };
-            let current = path_to_key(&file_ref.path).to_lowercase();
-            if &current != target {
-                continue;
-            }
-        }
-
-        let detail = match build_session_detail(&file_ref) {
-            Ok(detail) => detail,
-            Err(err) => {
-                debug!(
-                    "history_list_prompts skip unreadable file: path={}, err={}",
-                    file_ref.path.to_string_lossy(),
-                    err
-                );
-                continue;
-            }
-        };
-        let session_id = detail.session_id;
-        let source = detail.source;
-        let project_key = detail.project_key;
-        let file_path = detail.file_path;
-        let session_title = detail.title;
-        let updated_at = detail.updated_at;
-
-        for (message_index, msg) in detail.messages.into_iter().enumerate() {
-            if msg.role != "user" {
-                continue;
-            }
-            let prompt = normalize_text(&msg.content);
-            if prompt.is_empty() {
-                continue;
-            }
-            if let Some(q) = &normalized_query {
-                let prompt_lower = prompt.to_lowercase();
-                let title_lower = session_title.to_lowercase();
-                if !prompt_lower.contains(q) && !title_lower.contains(q) {
+        for file_ref in files {
+            if let Some(project) = &target_project {
+                if &file_ref.project_key != project {
                     continue;
                 }
             }
-            prompts.push(HistoryPromptItem {
-                session_id: session_id.clone(),
-                source: source.clone(),
-                project_key: project_key.clone(),
-                file_path: file_path.clone(),
-                session_title: session_title.clone(),
-                updated_at,
-                message_index,
-                prompt,
-                timestamp: msg.timestamp,
-            });
+
+            if scope == "session" {
+                let Some(target) = target_file.as_ref() else {
+                    continue;
+                };
+                let current = path_to_key(&file_ref.path).to_lowercase();
+                if current != *target {
+                    continue;
+                }
+            }
+
+            let detail = match build_session_detail(&file_ref) {
+                Ok(detail) => detail,
+                Err(err) => {
+                    debug!(
+                        "history_list_prompts skip unreadable file: path={}, err={}",
+                        file_ref.path.to_string_lossy(),
+                        err
+                    );
+                    continue;
+                }
+            };
+            let session_id = detail.session_id;
+            let source = detail.source;
+            let project_key = detail.project_key;
+            let file_path = detail.file_path;
+            let session_title = detail.title;
+            let updated_at = detail.updated_at;
+
+            for (message_index, msg) in detail.messages.into_iter().enumerate() {
+                if msg.role != "user" {
+                    continue;
+                }
+                let prompt = normalize_text(&msg.content);
+                if prompt.is_empty() {
+                    continue;
+                }
+                if let Some(q) = &normalized_query {
+                    let prompt_lower = prompt.to_lowercase();
+                    let title_lower = session_title.to_lowercase();
+                    if !prompt_lower.contains(q) && !title_lower.contains(q) {
+                        continue;
+                    }
+                }
+                prompts.push(HistoryPromptItem {
+                    session_id: session_id.clone(),
+                    source: source.clone(),
+                    project_key: project_key.clone(),
+                    file_path: file_path.clone(),
+                    session_title: session_title.clone(),
+                    updated_at,
+                    message_index,
+                    prompt,
+                    timestamp: msg.timestamp,
+                });
+                if prompts.len() >= max_items {
+                    break;
+                }
+            }
+
             if prompts.len() >= max_items {
                 break;
             }
         }
 
-        if prompts.len() >= max_items {
-            break;
-        }
-    }
-
-    prompts.sort_by(|a, b| {
-        b.updated_at
-            .cmp(&a.updated_at)
-            .then(b.message_index.cmp(&a.message_index))
-    });
-    Ok(prompts)
+        prompts.sort_by(|a, b| {
+            b.updated_at
+                .cmp(&a.updated_at)
+                .then(b.message_index.cmp(&a.message_index))
+        });
+        Ok(prompts)
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
@@ -438,225 +454,229 @@ pub async fn history_get_stats(
     project_key: Option<String>,
     range_days: Option<usize>,
 ) -> Result<HistoryStatsResponse, String> {
-    let range_days = range_days.unwrap_or(30).clamp(1, 180);
-    let target_project = project_key
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty());
-    let files = collect_session_files(source.as_deref());
-    let end_day = day_start_utc(now_millis());
-    let start_day = end_day - (range_days as i64 - 1) * DAY_MS;
+    tokio::task::spawn_blocking(move || {
+        let range_days = range_days.unwrap_or(30).clamp(1, 180);
+        let target_project = project_key
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let files = collect_session_files(source.as_deref());
+        let end_day = day_start_utc(now_millis());
+        let start_day = end_day - (range_days as i64 - 1) * DAY_MS;
 
-    let mut total_sessions = 0usize;
-    let mut total_messages = 0usize;
-    let mut total_input_tokens = 0u64;
-    let mut total_output_tokens = 0u64;
-    let mut project_map: HashMap<String, HistoryStatsProjectItem> = HashMap::new();
-    let mut model_map: HashMap<String, usize> = HashMap::new();
-    let mut source_map: HashMap<String, HistoryStatsSourceItem> = HashMap::new();
-    let mut day_map: BTreeMap<i64, DayStatsAggregate> = BTreeMap::new();
-    let mut hourly_map: Vec<HourStatsAggregate> = vec![HourStatsAggregate::default(); 24];
+        let mut total_sessions = 0usize;
+        let mut total_messages = 0usize;
+        let mut total_input_tokens = 0u64;
+        let mut total_output_tokens = 0u64;
+        let mut project_map: HashMap<String, HistoryStatsProjectItem> = HashMap::new();
+        let mut model_map: HashMap<String, usize> = HashMap::new();
+        let mut source_map: HashMap<String, HistoryStatsSourceItem> = HashMap::new();
+        let mut day_map: BTreeMap<i64, DayStatsAggregate> = BTreeMap::new();
+        let mut hourly_map: Vec<HourStatsAggregate> = vec![HourStatsAggregate::default(); 24];
 
-    for file_ref in files {
-        if let Some(project) = &target_project {
-            if &file_ref.project_key != project {
+        for file_ref in files {
+            if let Some(project) = &target_project {
+                if file_ref.project_key != *project {
+                    continue;
+                }
+            }
+
+            let computed = get_or_scan_session_computation(&file_ref);
+            let summary = summary_from_computation(&file_ref, &computed);
+            let day_start = day_start_utc(summary.updated_at);
+            if day_start < start_day || day_start > end_day {
                 continue;
             }
-        }
 
-        let computed = get_or_scan_session_computation(&file_ref);
-        let summary = summary_from_computation(&file_ref, &computed);
-        let day_start = day_start_utc(summary.updated_at);
-        if day_start < start_day || day_start > end_day {
-            continue;
-        }
+            total_sessions += 1;
+            total_messages += summary.message_count;
+            total_input_tokens = total_input_tokens.saturating_add(computed.stats.input_tokens);
+            total_output_tokens = total_output_tokens.saturating_add(computed.stats.output_tokens);
+            let hour = hour_of_day_utc(summary.updated_at);
+            hourly_map[hour].sessions += 1;
+            hourly_map[hour].messages += summary.message_count;
 
-        total_sessions += 1;
-        total_messages += summary.message_count;
-        total_input_tokens = total_input_tokens.saturating_add(computed.stats.input_tokens);
-        total_output_tokens = total_output_tokens.saturating_add(computed.stats.output_tokens);
-        let hour = hour_of_day_utc(summary.updated_at);
-        hourly_map[hour].sessions += 1;
-        hourly_map[hour].messages += summary.message_count;
+            let project_entry =
+                project_map
+                    .entry(summary.project_key.clone())
+                    .or_insert(HistoryStatsProjectItem {
+                        project_key: summary.project_key.clone(),
+                        sessions: 0,
+                        messages: 0,
+                        input_tokens: 0,
+                        output_tokens: 0,
+                    });
+            project_entry.sessions += 1;
+            project_entry.messages += summary.message_count;
+            project_entry.input_tokens = project_entry
+                .input_tokens
+                .saturating_add(computed.stats.input_tokens);
+            project_entry.output_tokens = project_entry
+                .output_tokens
+                .saturating_add(computed.stats.output_tokens);
 
-        let project_entry =
-            project_map
-                .entry(summary.project_key.clone())
-                .or_insert(HistoryStatsProjectItem {
-                    project_key: summary.project_key.clone(),
-                    sessions: 0,
-                    messages: 0,
-                    input_tokens: 0,
-                    output_tokens: 0,
-                });
-        project_entry.sessions += 1;
-        project_entry.messages += summary.message_count;
-        project_entry.input_tokens = project_entry
-            .input_tokens
-            .saturating_add(computed.stats.input_tokens);
-        project_entry.output_tokens = project_entry
-            .output_tokens
-            .saturating_add(computed.stats.output_tokens);
-
-        let source_entry = source_map.entry(summary.source.clone()).or_insert(HistoryStatsSourceItem {
-            source: summary.source.clone(),
-            sessions: 0,
-            messages: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-        });
-        source_entry.sessions += 1;
-        source_entry.messages += summary.message_count;
-        source_entry.input_tokens = source_entry
-            .input_tokens
-            .saturating_add(computed.stats.input_tokens);
-        source_entry.output_tokens = source_entry
-            .output_tokens
-            .saturating_add(computed.stats.output_tokens);
-
-        let model_name = computed
-            .stats
-            .dominant_model
-            .unwrap_or_else(|| "unknown".to_string());
-        *model_map.entry(model_name).or_insert(0) += 1;
-
-        let day_entry = day_map.entry(day_start).or_insert(DayStatsAggregate {
-            sessions: 0,
-            messages: 0,
-            input_tokens: 0,
-            output_tokens: 0,
-            session_refs: Vec::new(),
-        });
-        day_entry.sessions += 1;
-        day_entry.messages += summary.message_count;
-        day_entry.input_tokens = day_entry
-            .input_tokens
-            .saturating_add(computed.stats.input_tokens);
-        day_entry.output_tokens = day_entry
-            .output_tokens
-            .saturating_add(computed.stats.output_tokens);
-        day_entry.session_refs.push(summary);
-    }
-
-    let mut project_ranking: Vec<HistoryStatsProjectItem> = project_map.into_values().collect();
-    project_ranking.sort_by(|a, b| {
-        b.sessions
-            .cmp(&a.sessions)
-            .then(b.messages.cmp(&a.messages))
-            .then(a.project_key.cmp(&b.project_key))
-    });
-
-    let mut model_distribution: Vec<HistoryStatsModelItem> = model_map
-        .into_iter()
-        .map(|(model, sessions)| HistoryStatsModelItem {
-            model,
-            sessions,
-            ratio: if total_sessions == 0 {
-                0.0
-            } else {
-                sessions as f64 / total_sessions as f64
-            },
-        })
-        .collect();
-    model_distribution.sort_by(|a, b| b.sessions.cmp(&a.sessions).then(a.model.cmp(&b.model)));
-
-    let mut source_distribution: Vec<HistoryStatsSourceItem> = source_map.into_values().collect();
-    source_distribution.sort_by(|a, b| {
-        b.sessions
-            .cmp(&a.sessions)
-            .then(b.messages.cmp(&a.messages))
-            .then(a.source.cmp(&b.source))
-    });
-
-    let mut project_efficiency: Vec<HistoryStatsProjectEfficiencyItem> = project_ranking
-        .iter()
-        .map(|item| HistoryStatsProjectEfficiencyItem {
-            project_key: item.project_key.clone(),
-            sessions: item.sessions,
-            messages: item.messages,
-            input_tokens: item.input_tokens,
-            output_tokens: item.output_tokens,
-            avg_messages_per_session: if item.sessions == 0 {
-                0.0
-            } else {
-                item.messages as f64 / item.sessions as f64
-            },
-        })
-        .collect();
-    project_efficiency.sort_by(|a, b| {
-        b.sessions
-            .cmp(&a.sessions)
-            .then_with(|| b.avg_messages_per_session.total_cmp(&a.avg_messages_per_session))
-            .then(a.project_key.cmp(&b.project_key))
-    });
-
-    let hourly_activity: Vec<HistoryStatsHourlyActivityItem> = hourly_map
-        .iter()
-        .enumerate()
-        .map(|(hour, agg)| HistoryStatsHourlyActivityItem {
-            hour: hour as u8,
-            sessions: agg.sessions,
-            messages: agg.messages,
-        })
-        .collect();
-
-    let max_day_sessions = day_map.values().map(|item| item.sessions).max().unwrap_or(0);
-    let mut heatmap = Vec::with_capacity(range_days);
-    let mut daily_series = Vec::with_capacity(range_days);
-    for day_idx in 0..range_days {
-        let day_start = start_day + day_idx as i64 * DAY_MS;
-        if let Some(mut day) = day_map.remove(&day_start) {
-            day.session_refs.sort_by(|a, b| {
-                b.updated_at
-                    .cmp(&a.updated_at)
-                    .then(a.session_id.cmp(&b.session_id))
-            });
-            let level = calc_heat_level(day.sessions, max_day_sessions);
-            heatmap.push(HistoryStatsHeatmapDay {
-                day_start_utc: day_start,
-                sessions: day.sessions,
-                messages: day.messages,
-                level,
-                session_refs: day.session_refs,
-            });
-            daily_series.push(HistoryStatsDailySeriesItem {
-                day_start_utc: day_start,
-                sessions: day.sessions,
-                messages: day.messages,
-                input_tokens: day.input_tokens,
-                output_tokens: day.output_tokens,
-            });
-        } else {
-            heatmap.push(HistoryStatsHeatmapDay {
-                day_start_utc: day_start,
-                sessions: 0,
-                messages: 0,
-                level: 0,
-                session_refs: Vec::new(),
-            });
-            daily_series.push(HistoryStatsDailySeriesItem {
-                day_start_utc: day_start,
+            let source_entry = source_map.entry(summary.source.clone()).or_insert(HistoryStatsSourceItem {
+                source: summary.source.clone(),
                 sessions: 0,
                 messages: 0,
                 input_tokens: 0,
                 output_tokens: 0,
             });
-        }
-    }
+            source_entry.sessions += 1;
+            source_entry.messages += summary.message_count;
+            source_entry.input_tokens = source_entry
+                .input_tokens
+                .saturating_add(computed.stats.input_tokens);
+            source_entry.output_tokens = source_entry
+                .output_tokens
+                .saturating_add(computed.stats.output_tokens);
 
-    Ok(HistoryStatsResponse {
-        range_days,
-        total_sessions,
-        total_messages,
-        total_input_tokens,
-        total_output_tokens,
-        project_ranking,
-        model_distribution,
-        heatmap,
-        daily_series,
-        source_distribution,
-        project_efficiency,
-        hourly_activity,
+            let model_name = computed
+                .stats
+                .dominant_model
+                .unwrap_or_else(|| "unknown".to_string());
+            *model_map.entry(model_name).or_insert(0) += 1;
+
+            let day_entry = day_map.entry(day_start).or_insert(DayStatsAggregate {
+                sessions: 0,
+                messages: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                session_refs: Vec::new(),
+            });
+            day_entry.sessions += 1;
+            day_entry.messages += summary.message_count;
+            day_entry.input_tokens = day_entry
+                .input_tokens
+                .saturating_add(computed.stats.input_tokens);
+            day_entry.output_tokens = day_entry
+                .output_tokens
+                .saturating_add(computed.stats.output_tokens);
+            day_entry.session_refs.push(summary);
+        }
+
+        let mut project_ranking: Vec<HistoryStatsProjectItem> = project_map.into_values().collect();
+        project_ranking.sort_by(|a, b| {
+            b.sessions
+                .cmp(&a.sessions)
+                .then(b.messages.cmp(&a.messages))
+                .then(a.project_key.cmp(&b.project_key))
+        });
+
+        let mut model_distribution: Vec<HistoryStatsModelItem> = model_map
+            .into_iter()
+            .map(|(model, sessions)| HistoryStatsModelItem {
+                model,
+                sessions,
+                ratio: if total_sessions == 0 {
+                    0.0
+                } else {
+                    sessions as f64 / total_sessions as f64
+                },
+            })
+            .collect();
+        model_distribution.sort_by(|a, b| b.sessions.cmp(&a.sessions).then(a.model.cmp(&b.model)));
+
+        let mut source_distribution: Vec<HistoryStatsSourceItem> = source_map.into_values().collect();
+        source_distribution.sort_by(|a, b| {
+            b.sessions
+                .cmp(&a.sessions)
+                .then(b.messages.cmp(&a.messages))
+                .then(a.source.cmp(&b.source))
+        });
+
+        let mut project_efficiency: Vec<HistoryStatsProjectEfficiencyItem> = project_ranking
+            .iter()
+            .map(|item| HistoryStatsProjectEfficiencyItem {
+                project_key: item.project_key.clone(),
+                sessions: item.sessions,
+                messages: item.messages,
+                input_tokens: item.input_tokens,
+                output_tokens: item.output_tokens,
+                avg_messages_per_session: if item.sessions == 0 {
+                    0.0
+                } else {
+                    item.messages as f64 / item.sessions as f64
+                },
+            })
+            .collect();
+        project_efficiency.sort_by(|a, b| {
+            b.sessions
+                .cmp(&a.sessions)
+                .then_with(|| b.avg_messages_per_session.total_cmp(&a.avg_messages_per_session))
+                .then(a.project_key.cmp(&b.project_key))
+        });
+
+        let hourly_activity: Vec<HistoryStatsHourlyActivityItem> = hourly_map
+            .iter()
+            .enumerate()
+            .map(|(hour, agg)| HistoryStatsHourlyActivityItem {
+                hour: hour as u8,
+                sessions: agg.sessions,
+                messages: agg.messages,
+            })
+            .collect();
+
+        let max_day_sessions = day_map.values().map(|item| item.sessions).max().unwrap_or(0);
+        let mut heatmap = Vec::with_capacity(range_days);
+        let mut daily_series = Vec::with_capacity(range_days);
+        for day_idx in 0..range_days {
+            let day_start = start_day + day_idx as i64 * DAY_MS;
+            if let Some(mut day) = day_map.remove(&day_start) {
+                day.session_refs.sort_by(|a, b| {
+                    b.updated_at
+                        .cmp(&a.updated_at)
+                        .then(a.session_id.cmp(&b.session_id))
+                });
+                let level = calc_heat_level(day.sessions, max_day_sessions);
+                heatmap.push(HistoryStatsHeatmapDay {
+                    day_start_utc: day_start,
+                    sessions: day.sessions,
+                    messages: day.messages,
+                    level,
+                    session_refs: day.session_refs,
+                });
+                daily_series.push(HistoryStatsDailySeriesItem {
+                    day_start_utc: day_start,
+                    sessions: day.sessions,
+                    messages: day.messages,
+                    input_tokens: day.input_tokens,
+                    output_tokens: day.output_tokens,
+                });
+            } else {
+                heatmap.push(HistoryStatsHeatmapDay {
+                    day_start_utc: day_start,
+                    sessions: 0,
+                    messages: 0,
+                    level: 0,
+                    session_refs: Vec::new(),
+                });
+                daily_series.push(HistoryStatsDailySeriesItem {
+                    day_start_utc: day_start,
+                    sessions: 0,
+                    messages: 0,
+                    input_tokens: 0,
+                    output_tokens: 0,
+                });
+            }
+        }
+
+        Ok(HistoryStatsResponse {
+            range_days,
+            total_sessions,
+            total_messages,
+            total_input_tokens,
+            total_output_tokens,
+            project_ranking,
+            model_distribution,
+            heatmap,
+            daily_series,
+            source_distribution,
+            project_efficiency,
+            hourly_activity,
+        })
     })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 fn get_stats_cache() -> &'static Mutex<SessionStatsCache> {

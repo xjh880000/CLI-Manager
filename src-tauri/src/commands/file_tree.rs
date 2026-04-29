@@ -99,146 +99,174 @@ fn build_tree(dir_path: &Path, depth: u8, max_depth: u8) -> Result<Vec<FileNode>
 }
 
 #[tauri::command]
-pub fn list_project_files(project_path: String) -> Result<FileTreePayload, String> {
-    let dir_path = Path::new(&project_path);
-    if !dir_path.is_dir() {
-        return Err(format!("路径不存在: {}", project_path));
-    }
+pub async fn list_project_files(project_path: String) -> Result<FileTreePayload, String> {
+    tokio::task::spawn_blocking(move || {
+        let dir_path = std::path::Path::new(&project_path);
+        if !dir_path.is_dir() {
+            return Err(format!("路径不存在: {}", project_path));
+        }
 
-    let name = dir_path
-        .file_name()
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| project_path.clone());
+        let name = dir_path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| project_path.clone());
 
-    let children = build_tree(dir_path, 0, 8)?;
+        let children = build_tree(dir_path, 0, 8)?;
 
-    Ok(FileTreePayload { name, children })
-}
-
-#[tauri::command]
-pub fn read_file_content(file_path: String) -> Result<FileContentPayload, String> {
-    let path = Path::new(&file_path);
-    if !path.exists() {
-        return Err(format!("文件不存在: {}", file_path));
-    }
-
-    let size = path.metadata().map(|m| m.len()).unwrap_or(0);
-    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-
-    // 图片扩展名 → 返回 base64 data URL
-    let image_mimes: [(&str, &str); 8] = [
-        ("png", "image/png"),
-        ("jpg", "image/jpeg"),
-        ("jpeg", "image/jpeg"),
-        ("gif", "image/gif"),
-        ("ico", "image/x-icon"),
-        ("svg", "image/svg+xml"),
-        ("webp", "image/webp"),
-        ("bmp", "image/bmp"),
-    ];
-
-    if let Some((_, mime)) = image_mimes.iter().find(|(e, _)| *e == ext) {
-        let bytes = fs::read(path).map_err(|e| format!("读取文件失败: {}", e))?;
-        let data_url = format!("data:{};base64,{}", mime, base64_encode(&bytes));
-        return Ok(FileContentPayload {
-            path: file_path,
-            content: data_url,
-            size,
-            is_binary: true,
-            mime_type: mime.to_string(),
-        });
-    }
-
-    // 其他二进制扩展名
-    let binary_extensions = ["exe", "dll", "so", "dylib", "bin", "pdf", "zip", "tar", "gz", "rar"];
-    if binary_extensions.contains(&ext.as_str()) || size > 1024 * 1024 {
-        return Ok(FileContentPayload {
-            path: file_path,
-            content: format!("[二进制文件或大文件，大小: {} bytes]", size),
-            size,
-            is_binary: true,
-            mime_type: String::new(),
-        });
-    }
-
-    // 文本文件
-    let content = fs::read_to_string(path).map_err(|e| format!("读取文件失败: {}", e))?;
-
-    Ok(FileContentPayload {
-        path: file_path,
-        content,
-        size,
-        is_binary: false,
-        mime_type: String::new(),
+        Ok(FileTreePayload { name, children })
     })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
-pub fn write_file_content(file_path: String, content: String) -> Result<(), String> {
-    let path = Path::new(&file_path);
-    // 确保父目录存在
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
-    }
-    fs::write(path, content).map_err(|e| format!("写入文件失败: {}", e))?;
-    Ok(())
+pub async fn read_file_content(file_path: String) -> Result<FileContentPayload, String> {
+    tokio::task::spawn_blocking(move || {
+        let path = std::path::Path::new(&file_path);
+        if !path.exists() {
+            return Err(format!("文件不存在: {}", file_path));
+        }
+
+        let size = path.metadata().map(|m| m.len()).unwrap_or(0);
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+
+        // 图片扩展名 → 返回 base64 data URL
+        let image_mimes: [(&str, &str); 8] = [
+            ("png", "image/png"),
+            ("jpg", "image/jpeg"),
+            ("jpeg", "image/jpeg"),
+            ("gif", "image/gif"),
+            ("ico", "image/x-icon"),
+            ("svg", "image/svg+xml"),
+            ("webp", "image/webp"),
+            ("bmp", "image/bmp"),
+        ];
+
+        if let Some((_, mime)) = image_mimes.iter().find(|(e, _)| *e == ext) {
+            let bytes = fs::read(path).map_err(|e| format!("读取文件失败: {}", e))?;
+            let data_url = format!("data:{};base64,{}", mime, base64_encode(&bytes));
+            return Ok(FileContentPayload {
+                path: file_path,
+                content: data_url,
+                size,
+                is_binary: true,
+                mime_type: mime.to_string(),
+            });
+        }
+
+        // 其他二进制扩展名
+        let binary_extensions = ["exe", "dll", "so", "dylib", "bin", "pdf", "zip", "tar", "gz", "rar"];
+        if binary_extensions.contains(&ext.as_str()) || size > 1024 * 1024 {
+            return Ok(FileContentPayload {
+                path: file_path,
+                content: format!("[二进制文件或大文件，大小: {} bytes]", size),
+                size,
+                is_binary: true,
+                mime_type: String::new(),
+            });
+        }
+
+        // 文本文件
+        let content = fs::read_to_string(path).map_err(|e| format!("读取文件失败: {}", e))?;
+
+        Ok(FileContentPayload {
+            path: file_path,
+            content,
+            size,
+            is_binary: false,
+            mime_type: String::new(),
+        })
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
-pub fn create_file(file_path: String, content: Option<String>) -> Result<(), String> {
-    let path = Path::new(&file_path);
-    if path.exists() {
-        return Err(format!("文件已存在: {}", file_path));
-    }
-    // 确保父目录存在
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
-    }
-    let file_content = content.unwrap_or_default();
-    fs::write(path, file_content).map_err(|e| format!("创建文件失败: {}", e))?;
-    Ok(())
+pub async fn write_file_content(file_path: String, content: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let path = std::path::Path::new(&file_path);
+        // 确保父目录存在
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+        }
+        fs::write(path, content).map_err(|e| format!("写入文件失败: {}", e))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
-pub fn create_folder(folder_path: String) -> Result<(), String> {
-    let path = Path::new(&folder_path);
-    if path.exists() {
-        return Err(format!("目录已存在: {}", folder_path));
-    }
-    fs::create_dir_all(path).map_err(|e| format!("创建目录失败: {}", e))?;
-    Ok(())
+pub async fn create_file(file_path: String, content: Option<String>) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let path = std::path::Path::new(&file_path);
+        if path.exists() {
+            return Err(format!("文件已存在: {}", file_path));
+        }
+        // 确保父目录存在
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+        }
+        let file_content = content.unwrap_or_default();
+        fs::write(path, file_content).map_err(|e| format!("创建文件失败: {}", e))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
-pub fn delete_file(file_path: String) -> Result<(), String> {
-    let path = Path::new(&file_path);
-    if !path.exists() {
-        return Err(format!("文件不存在: {}", file_path));
-    }
-    if path.is_dir() {
-        fs::remove_dir_all(path).map_err(|e| format!("删除目录失败: {}", e))?;
-    } else {
-        fs::remove_file(path).map_err(|e| format!("删除文件失败: {}", e))?;
-    }
-    Ok(())
+pub async fn create_folder(folder_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let path = std::path::Path::new(&folder_path);
+        if path.exists() {
+            return Err(format!("目录已存在: {}", folder_path));
+        }
+        fs::create_dir_all(path).map_err(|e| format!("创建目录失败: {}", e))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
-pub fn rename_file(old_path: String, new_path: String) -> Result<(), String> {
-    let old = Path::new(&old_path);
-    let new = Path::new(&new_path);
-    if !old.exists() {
-        return Err(format!("源文件不存在: {}", old_path));
-    }
-    if new.exists() {
-        return Err(format!("目标文件已存在: {}", new_path));
-    }
-    // 确保目标父目录存在
-    if let Some(parent) = new.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
-    }
-    fs::rename(old, new).map_err(|e| format!("重命名失败: {}", e))?;
-    Ok(())
+pub async fn delete_file(file_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let path = std::path::Path::new(&file_path);
+        if !path.exists() {
+            return Err(format!("文件不存在: {}", file_path));
+        }
+        if path.is_dir() {
+            fs::remove_dir_all(path).map_err(|e| format!("删除目录失败: {}", e))?;
+        } else {
+            fs::remove_file(path).map_err(|e| format!("删除文件失败: {}", e))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn rename_file(old_path: String, new_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let old = std::path::Path::new(&old_path);
+        let new = std::path::Path::new(&new_path);
+        if !old.exists() {
+            return Err(format!("源文件不存在: {}", old_path));
+        }
+        if new.exists() {
+            return Err(format!("目标文件已存在: {}", new_path));
+        }
+        // 确保目标父目录存在
+        if let Some(parent) = new.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+        }
+        fs::rename(old, new).map_err(|e| format!("重命名失败: {}", e))?;
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 fn base64_encode(bytes: &[u8]) -> String {

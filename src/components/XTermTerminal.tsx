@@ -31,6 +31,9 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
   const isComposingRef = useRef(false);
   const isActiveRef = useRef(isActive);
   const lastObservedSizeRef = useRef<{ width: number; height: number } | null>(null);
+  // PTY output batching
+  const outputQueueRef = useRef<string[]>([]);
+  const outputRafRef = useRef<number | null>(null);
 
   const scheduleFit = (force = false) => {
     if (fitRafRef.current !== null) {
@@ -174,13 +177,30 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     });
 
     // Listen for PTY output (Base64 encoded to preserve control characters)
+    // Batch output using requestAnimationFrame for better performance
+    const flushOutput = () => {
+      outputRafRef.current = null;
+      const queue = outputQueueRef.current;
+      if (queue.length === 0) return;
+
+      // Combine all queued chunks into a single write
+      const combined = queue.join("");
+      queue.length = 0;
+      terminal.write(combined);
+    };
+
     let unlisten: UnlistenFn | null = null;
     listen<string>(`pty-output-${sessionId}`, (event) => {
       // Decode Base64 to Uint8Array, then decode UTF-8 for xterm.js
       const binaryString = atob(event.payload);
       const bytes = Uint8Array.from(binaryString, (c) => c.charCodeAt(0));
       const text = new TextDecoder("utf-8").decode(bytes);
-      terminal.write(text);
+
+      // Add to queue and schedule flush
+      outputQueueRef.current.push(text);
+      if (outputRafRef.current === null) {
+        outputRafRef.current = requestAnimationFrame(flushOutput);
+      }
     }).then((fn) => {
       unlisten = fn;
     });
@@ -229,6 +249,11 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
         cancelAnimationFrame(fitRafRef.current);
         fitRafRef.current = null;
       }
+      if (outputRafRef.current !== null) {
+        cancelAnimationFrame(outputRafRef.current);
+        outputRafRef.current = null;
+      }
+      outputQueueRef.current.length = 0;
       unlisten?.();
       terminal.dispose();
       terminalRef.current = null;

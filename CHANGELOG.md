@@ -1,4 +1,20 @@
 # Changelog
+## [V0.0.12] - 2026-04-29
+
+### 性能优化：修复主线程阻塞导致的 UI 无响应
+
+#### 问题原因
+程序频繁出现"未响应"状态，但 CPU/内存占用正常。根因是 **Rust 后端在 Tauri 主线程上执行同步阻塞 I/O**，而非使用异步任务。
+
+#### 后端修复（Rust）
+- **`history.rs`**：所有 history 命令（`history_list_sessions`、`history_get_session`、`history_search`、`history_list_prompts`、`history_get_stats`）现在使用 `tokio::task::spawn_blocking` 包裹文件扫描和解析操作，避免阻塞主线程
+- **`file_tree.rs`**：所有文件操作命令（`list_project_files`、`read_file_content`、`write_file_content`、`create_file`、`create_folder`、`delete_file`、`rename_file`）改为 async 并使用 `spawn_blocking`
+- **`git.rs`**：`git_status` 和 `git_diff` 命令改为 async 并使用 `spawn_blocking`，避免同步执行外部 git 进程阻塞主线程
+- **`fs.rs`**：`check_paths_exist` 使用 `spawn_blocking` 包裹路径检查
+
+#### 前端优化（TypeScript）
+- **`XTermTerminal.tsx`**：PTY 输出事件处理增加批量写入队列，通过 `requestAnimationFrame` 合并多个小 chunk，减少每帧解码次数，提升大量输出时的渲染性能
+
 ## [V0.0.11] - 2026-04-28
 
 ### 终端标签页快捷切换

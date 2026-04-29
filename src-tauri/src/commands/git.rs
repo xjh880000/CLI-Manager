@@ -78,99 +78,107 @@ fn parse_numstat(numstat_output: &str) -> Vec<(String, i32, i32)> {
 }
 
 #[tauri::command]
-pub fn git_status(project_path: String) -> Result<GitStatusPayload, String> {
-    if !is_git_repo(&project_path) {
-        return Ok(GitStatusPayload {
-            branch: None,
-            files: Vec::new(),
-            is_git_repo: false,
-        });
-    }
+pub async fn git_status(project_path: String) -> Result<GitStatusPayload, String> {
+    tokio::task::spawn_blocking(move || {
+        if !is_git_repo(&project_path) {
+            return Ok(GitStatusPayload {
+                branch: None,
+                files: Vec::new(),
+                is_git_repo: false,
+            });
+        }
 
-    let branch = get_branch(&project_path);
+        let branch = get_branch(&project_path);
 
-    let porcelain = run_git(&project_path, &["status", "--porcelain=v1"])?;
+        let porcelain = run_git(&project_path, &["status", "--porcelain=v1"])?;
 
-    let numstat_output = run_git(&project_path, &["diff", "--numstat"])?;
+        let numstat_output = run_git(&project_path, &["diff", "--numstat"])?;
 
-    let staged_numstat = run_git(&project_path, &["diff", "--cached", "--numstat"])?;
+        let staged_numstat = run_git(&project_path, &["diff", "--cached", "--numstat"])?;
 
-    let numstat_map: std::collections::HashMap<String, (i32, i32)> = parse_numstat(&numstat_output)
-        .into_iter()
-        .map(|(p, a, d)| (p, (a, d)))
-        .collect();
-
-    let staged_map: std::collections::HashMap<String, (i32, i32)> =
-        parse_numstat(&staged_numstat)
+        let numstat_map: std::collections::HashMap<String, (i32, i32)> = parse_numstat(&numstat_output)
             .into_iter()
             .map(|(p, a, d)| (p, (a, d)))
             .collect();
 
-    let mut files = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+        let staged_map: std::collections::HashMap<String, (i32, i32)> =
+            parse_numstat(&staged_numstat)
+                .into_iter()
+                .map(|(p, a, d)| (p, (a, d)))
+                .collect();
 
-    for line in porcelain.lines() {
-        if line.is_empty() {
-            continue;
+        let mut files = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        for line in porcelain.lines() {
+            if line.is_empty() {
+                continue;
+            }
+
+            let index_status = line.chars().nth(0).unwrap_or(' ').to_string();
+            let worktree_status = line.chars().nth(1).unwrap_or(' ').to_string();
+            let file_path = line[3..].trim().to_string();
+
+            if seen.contains(&file_path) {
+                continue;
+            }
+            seen.insert(file_path.clone());
+
+            let status = if index_status == "?" {
+                "untracked".to_string()
+            } else if index_status == "A" || worktree_status == "A" {
+                "added".to_string()
+            } else if index_status == "D" || worktree_status == "D" {
+                "deleted".to_string()
+            } else if index_status == "R" || worktree_status == "R" {
+                "renamed".to_string()
+            } else {
+                "modified".to_string()
+            };
+
+            let (additions, deletions) = numstat_map
+                .get(&file_path)
+                .or_else(|| staged_map.get(&file_path))
+                .copied()
+                .unwrap_or((0, 0));
+
+            files.push(GitFileChange {
+                path: file_path,
+                status,
+                additions,
+                deletions,
+            });
         }
 
-        let index_status = line.chars().nth(0).unwrap_or(' ').to_string();
-        let worktree_status = line.chars().nth(1).unwrap_or(' ').to_string();
-        let file_path = line[3..].trim().to_string();
-
-        if seen.contains(&file_path) {
-            continue;
-        }
-        seen.insert(file_path.clone());
-
-        let status = if index_status == "?" {
-            "untracked".to_string()
-        } else if index_status == "A" || worktree_status == "A" {
-            "added".to_string()
-        } else if index_status == "D" || worktree_status == "D" {
-            "deleted".to_string()
-        } else if index_status == "R" || worktree_status == "R" {
-            "renamed".to_string()
-        } else {
-            "modified".to_string()
-        };
-
-        let (additions, deletions) = numstat_map
-            .get(&file_path)
-            .or_else(|| staged_map.get(&file_path))
-            .copied()
-            .unwrap_or((0, 0));
-
-        files.push(GitFileChange {
-            path: file_path,
-            status,
-            additions,
-            deletions,
-        });
-    }
-
-    Ok(GitStatusPayload {
-        branch,
-        files,
-        is_git_repo: true,
+        Ok(GitStatusPayload {
+            branch,
+            files,
+            is_git_repo: true,
+        })
     })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
 
 #[tauri::command]
-pub fn git_diff(project_path: String, file_path: String) -> Result<GitDiffPayload, String> {
-    let diff = run_git(&project_path, &["diff", "--", &file_path])?;
+pub async fn git_diff(project_path: String, file_path: String) -> Result<GitDiffPayload, String> {
+    tokio::task::spawn_blocking(move || {
+        let diff = run_git(&project_path, &["diff", "--", &file_path])?;
 
-    let diff = if diff.is_empty() {
-        run_git(&project_path, &["diff", "--cached", "--", &file_path])?
-    } else {
-        diff
-    };
+        let diff = if diff.is_empty() {
+            run_git(&project_path, &["diff", "--cached", "--", &file_path])?
+        } else {
+            diff
+        };
 
-    let diff = if diff.is_empty() {
-        run_git(&project_path, &["diff", "HEAD", "--", &file_path])?
-    } else {
-        diff
-    };
+        let diff = if diff.is_empty() {
+            run_git(&project_path, &["diff", "HEAD", "--", &file_path])?
+        } else {
+            diff
+        };
 
-    Ok(GitDiffPayload { file_path, diff })
+        Ok(GitDiffPayload { file_path, diff })
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
 }
