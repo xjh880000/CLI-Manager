@@ -55,6 +55,7 @@ export function useKeyboardShortcuts() {
       if (combo === shortcuts.nextTab) {
         if (viewMode === "compact") return;
         e.preventDefault();
+        e.stopPropagation();
         if (sessions.length < 2) return;
         const idx = sessions.findIndex((s) => s.id === activeSessionId);
         const next = (idx + 1) % sessions.length;
@@ -65,6 +66,7 @@ export function useKeyboardShortcuts() {
       if (combo === shortcuts.prevTab) {
         if (viewMode === "compact") return;
         e.preventDefault();
+        e.stopPropagation();
         if (sessions.length < 2) return;
         const idx = sessions.findIndex((s) => s.id === activeSessionId);
         const prev = (idx - 1 + sessions.length) % sessions.length;

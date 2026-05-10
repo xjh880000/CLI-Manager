@@ -9,7 +9,7 @@ import { useCommandHistoryStore } from "../stores/commandHistoryStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import type { LightThemePalette, DarkThemePalette } from "../stores/settingsStore";
 import { toast } from "sonner";
-import { logError } from "../lib/logger";
+import { logError, logWarn } from "../lib/logger";
 
 interface Props {
   sessionId: string;
@@ -51,7 +51,13 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
   };
 
   const reportPtyWriteError = (stage: string, err: unknown) => {
-    toast.error("终端写入失败", { description: String(err) });
+    const msg = String(err);
+    // 关闭标签时的 session not found 是预期行为，不弹 toast
+    if (/not found/i.test(msg) || /not exist/i.test(msg) || /closed/i.test(msg)) {
+      logWarn("PTY write skipped (session gone)", { sessionId, stage, err: msg });
+      return;
+    }
+    toast.error("终端写入失败", { description: msg });
     logError("PTY write failed in XTermTerminal", { sessionId, stage, err });
   };
 
@@ -190,7 +196,10 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     };
 
     let unlisten: UnlistenFn | null = null;
+    let disposed = false;
     listen<string>(`pty-output-${sessionId}`, (event) => {
+      // StrictMode: cleanup may have run before listen resolved — skip stale events
+      if (disposed) return;
       // Decode Base64 to Uint8Array, then decode UTF-8 for xterm.js
       const binaryString = atob(event.payload);
       const bytes = Uint8Array.from(binaryString, (c) => c.charCodeAt(0));
@@ -202,7 +211,12 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
         outputRafRef.current = requestAnimationFrame(flushOutput);
       }
     }).then((fn) => {
-      unlisten = fn;
+      if (disposed) {
+        // Cleanup already ran — remove listener immediately
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
 
     const textarea = containerRef.current.querySelector(".xterm-helper-textarea") as HTMLTextAreaElement | null;
@@ -242,6 +256,8 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     }
 
     return () => {
+      // Signal to the async listen().then() that we've cleaned up
+      disposed = true;
       textarea?.removeEventListener("compositionstart", onCompositionStart);
       textarea?.removeEventListener("compositionend", onCompositionEnd);
       resizeObserver.disconnect();
@@ -259,7 +275,7 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
       terminalRef.current = null;
       fitAddonRef.current = null;
     };
-  }, [sessionId, fontSize, fontFamily, resolvedTheme, terminalThemeName, lightThemePalette, darkThemePalette]);
+  }, [sessionId, fontSize, fontFamily]);
 
   return (
     <div

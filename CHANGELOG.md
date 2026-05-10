@@ -1,4 +1,13 @@
 # Changelog
+## [V0.0.13] - 2026-05-10
+
+### 修复快捷键冲突
+
+- 修复 Ctrl+Tab / Ctrl+Shift+Tab 切换标签时按键会泄漏到 PTY 子进程的问题，避免触发终端内 Claude Code 等工具的快捷键冲突
+- 在全局快捷键匹配 Tab 切换时增加 `e.stopPropagation()`，彻底阻止按键事件传播到 xterm 终端，防止误发到子进程
+- 关闭终端标签页时不再弹出"终端写入失败"的错误提示（session not found 是关标签时的正常竞态，仅记录日志不弹 toast）
+- 修复终端输入重复（"claudeclaude"）和部分终端无法加载的问题：React StrictMode 下 `listen()` 是异步的，cleanup 时 `unlisten` 尚未赋值导致 PTY 输出监听器泄漏，泄漏的监听器与新监听器共享 `outputQueueRef` 造成输出重复消费。通过 `disposed` 标志位确保异步 `.then()` 回调中也能正确移除泄漏监听器
+
 ## [V0.0.12] - 2026-04-29
 
 ### 性能优化：修复主线程阻塞导致的 UI 无响应
