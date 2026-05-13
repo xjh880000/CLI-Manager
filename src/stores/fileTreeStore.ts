@@ -107,6 +107,8 @@ function mergeGitStatusToNode(node: FileTreeNode, gitFiles: GitFileChange[], roo
   };
 }
 
+let _treeRequestSeq = 0;
+
 export const useFileTreeStore = create<FileTreeState>((set, get) => ({
   tree: [],
   rootName: "",
@@ -127,9 +129,11 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
   togglePanel: () => set((s) => ({ isOpen: !s.isOpen })),
 
   loadTree: async (projectPath: string) => {
+    const seq = ++_treeRequestSeq;
     set({ loading: true, currentProjectPath: projectPath });
     try {
       const payload = await invoke<FileTreePayload>("list_project_files", { projectPath });
+      if (seq !== _treeRequestSeq) return; // 过期响应丢弃
       // 从 settings 恢复展开状态
       const savedPaths = useSettingsStore.getState().gitPanelExpandedPaths;
       set({
@@ -146,6 +150,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
         set({ tree: mergedTree });
       }
     } catch (err) {
+      if (seq !== _treeRequestSeq) return; // 过期响应丢弃
       console.error("list_project_files failed:", err);
       set({ loading: false, tree: [], rootName: "" });
     }

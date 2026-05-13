@@ -29,6 +29,7 @@ interface GitStore {
 
 const AUTO_REFRESH_INTERVAL = 5000; // 5秒自动刷新
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
+let _gitRequestSeq = 0; // 用于废弃过期请求的响应
 
 function buildFileTree(files: GitFileChange[]): FileTreeNode[] {
   const root: FileTreeNode[] = [];
@@ -95,10 +96,16 @@ export const useGitStore = create<GitStore>((set) => ({
   setWidth: (width) => set({ width: Math.max(240, Math.min(1400, width)) }),
 
   loadStatus: async (projectPath: string) => {
+    const seq = ++_gitRequestSeq;
     set({ loading: true, currentProjectPath: projectPath });
     try {
       console.log("[GitStore] loadStatus calling backend:", projectPath);
       const payload = await invoke<GitStatusPayload>("git_status", { projectPath });
+      // 如果期间有更新的请求，丢弃这个过期响应
+      if (seq !== _gitRequestSeq) {
+        console.log("[GitStore] ignoring stale response for:", projectPath);
+        return;
+      }
       console.log("[GitStore] loadStatus result:", JSON.stringify(payload));
       set({
         branch: payload.branch,
@@ -107,6 +114,7 @@ export const useGitStore = create<GitStore>((set) => ({
         loading: false,
       });
     } catch (err) {
+      if (seq !== _gitRequestSeq) return; // 过期响应直接丢弃
       console.error("[GitStore] git_status failed:", err);
       set({ loading: false, isGitRepo: false, files: [], branch: null });
     }
