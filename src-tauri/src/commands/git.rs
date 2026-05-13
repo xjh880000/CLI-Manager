@@ -24,6 +24,7 @@ pub struct GitDiffPayload {
 
 fn run_git(project_path: &str, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
+    cmd.args(["-c", "core.quotepath=false"]);
     cmd.args(args).current_dir(project_path);
     #[cfg(target_os = "windows")]
     {

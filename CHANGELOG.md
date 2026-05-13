@@ -1,11 +1,10 @@
 # Changelog
 ## [V0.0.14] - 2026-05-14
 
-### 修复 Git 面板跨项目显示错误文件
+### 修复 Git 面板中文文件名显示乱码与跨项目数据串扰
 
-- 修复 Git 面板在切换终端标签页后会显示上个项目 git 状态的问题
-- **根因**：`loadStatus` 和 `loadTree` 的异步 invoke 存在竞态条件，后发请求先返回、先发请求后返回时会用旧项目的 git 数据覆盖当前项目的正确数据
-- **修复**：在 `gitStore.ts` 和 `fileTreeStore.ts` 中引入请求序列号（`_gitRequestSeq`/`_treeRequestSeq`），每个新请求自增序号，过期响应回来时自动丢弃不更新 state
+- **跨项目数据串扰**：`loadStatus`/`loadTree` 异步 invoke 存在竞态条件，切换项目后旧请求响应会覆盖当前项目的 git 数据。引入请求序列号（`_gitRequestSeq`/`_treeRequestSeq`）丢弃过期响应
+- **中文文件名乱码**：git 默认 `core.quotepath=true` 会把中文文件名的 UTF-8 字节编码为八进制转义（如 `"\346\233\264\346\226\260\346\227\245\345\277\227.md"`），前端显示异常。在 `run_git` 中全局添加 `-c core.quotepath=false`，git 直接输出原始 UTF-8 文件名
 
 ## [V0.0.13] - 2026-05-10
 
