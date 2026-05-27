@@ -654,7 +654,7 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
         />
       </div>
 
-      <div className="min-h-0 flex-1">
+      <div className="min-h-0 flex-1 flex flex-col overflow-hidden">
         <TreeContext.Provider value={treeActions}>
           <ProjectTree
             tree={tree}

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { WebglAddon } from "@xterm/addon-webgl";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getTerminalTheme, getTerminalBackground } from "../lib/terminalThemes";
@@ -89,6 +88,8 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
       fontSize,
       fontFamily,
       scrollback: 1000,
+      // 自动增强低对比度文字（如 Claude Code 的浅灰色预览内容），确保 ≥ 4.5:1
+      minimumContrastRatio: 4.5,
       theme: getTerminalTheme(terminalThemeName, resolvedTheme, lightThemePalette, darkThemePalette),
     });
 
@@ -96,11 +97,8 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     terminal.loadAddon(fitAddon);
     terminal.open(containerRef.current);
 
-    try {
-      terminal.loadAddon(new WebglAddon());
-    } catch {
-      // WebGL not supported, fall back to canvas
-    }
+    // 注意：minimumContrastRatio 仅 Canvas 渲染器支持，WebGL 不支持
+    // 因此不使用 WebGL Addon，改用默认 Canvas 渲染器以保证文字始终可读
 
     fitAddon.fit();
     terminalRef.current = terminal;

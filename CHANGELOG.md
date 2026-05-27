@@ -1,4 +1,17 @@
 # Changelog
+## [Unreleased]
+
+### 修复浅色终端主题 ANSI 彩色文字对比度不足
+
+- **问题原因**：浅色终端主题（Warm Paper / Cream Green / Ink Red / SaaS Analytics Dashboard / Tokyo Night Light）的 ANSI 色板颜色过浅（黄色、绿色、蓝色等），与浅色背景对比度不足（< 4.5:1），导致 Claude Code 等工具输出的彩色内容几乎不可见，选中后才因反色变清晰
+- **修复范围**：全部 5 个浅色主题的 ANSI 标准色（0-7）和亮色变体（8-15）整体加深 20-35%，确保所有颜色与背景对比度 ≥ 4.5:1（WCAG AA 标准），同时保持各主题原有色系风格不变
+
+### 修复终端低对比度文字（如 Claude Code 浅灰色预览内容）不可见
+
+- **问题原因**：Claude Code 使用 truecolor/RGB 硬编码浅灰色（≈ #999 级别）显示文件内容预览，这类颜色不在终端主题的 ANSI 色板内，不受主题控制，对比度仅约 3:1 → 几乎不可见
+- **修复方案**：xterm.js 的 `minimumContrastRatio: 4.5` 选项可自动提升所有文字（包括 truecolor 硬编码颜色）的对比度至 WCAG AA 标准。但该选项仅 Canvas 渲染器支持，WebGL 不支持。已移除 `WebglAddon`，改用默认 Canvas 渲染器 + `minimumContrastRatio: 4.5`
+- **影响**：Canvas 渲染器相对 WebGL 在极大规模输出场景下性能略低，但文字始终可读的收益远大于性能差异
+
 ## [V0.0.14] - 2026-05-14
 
 ### 修复 Git 面板中文文件名显示乱码与跨项目数据串扰
