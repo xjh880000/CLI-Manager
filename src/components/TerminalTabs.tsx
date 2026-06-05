@@ -80,7 +80,7 @@ function SortableTab({ id, title, isActive, status, onActivate, onClose, onConte
 export function TerminalTabs() {
   const { sessions, activeSessionId, sessionStatuses, splits, loaded, setActive, closeSession, createSession, reorderSessions, splitTerminal, unsplitTerminal } = useTerminalStore();
   const projects = useProjectStore((s) => s.projects);
-  const useExternalTerminal = useSettingsStore((s) => s.useExternalTerminal);
+  const externalTerminalMode = useSettingsStore((s) => s.externalTerminalMode);
   const fontSize = useSettingsStore((s) => s.fontSize);
   const fontFamily = useSettingsStore((s) => s.fontFamily);
   const resolvedTheme = useSettingsStore((s) => s.resolvedTheme);
@@ -134,7 +134,7 @@ export function TerminalTabs() {
   }, [reorderSessions]);
 
   const handleNewTab = async () => {
-    if (useExternalTerminal) {
+    if (externalTerminalMode === "external") {
       await openWindowsTerminal([{ title: "Terminal" }]);
       return;
     }
@@ -328,7 +328,7 @@ export function TerminalTabs() {
                 />
               </div>
             ))}
-            {sessions.length === 0 && !useExternalTerminal && (
+            {sessions.length === 0 && externalTerminalMode === "internal" && (
               <div className="flex h-full items-center justify-center">
                 <EmptyState
                   icon={<Terminal size={40} strokeWidth={1} />}

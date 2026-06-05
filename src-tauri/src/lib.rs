@@ -188,6 +188,8 @@ pub fn run() {
             commands::logging::set_debug_logging,
             commands::fs::check_paths_exist,
             commands::shell::open_windows_terminal,
+            commands::shell::open_in_vscode,
+            commands::shell::open_in_explorer,
             commands::history::history_list_sessions,
             commands::history::history_get_session,
             commands::history::history_search,

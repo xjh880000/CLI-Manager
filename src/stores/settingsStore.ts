@@ -9,6 +9,7 @@ export type DarkThemePalette = "night-indigo" | "forest-night" | "graphite-red" 
 export type TerminalThemeMode = "follow-app" | "independent";
 export type SidebarDensity = "compact" | "comfortable";
 export type ViewMode = "standard" | "compact";
+export type ExternalTerminalMode = "internal" | "external" | "vscode" | "explorer";
 export type GitPanelSide = "right" | "left";
 export type ShortcutAction = "newTerminal" | "closeTerminal" | "nextTab" | "prevTab" | "commandPalette";
 export type KeyboardShortcutMap = Record<ShortcutAction, string>;
@@ -26,7 +27,7 @@ interface Settings {
   gitPanelSide: GitPanelSide;
   gitPanelActiveTab: "changes" | "allFiles";
   gitPanelExpandedPaths: string[];
-  useExternalTerminal: boolean;
+  externalTerminalMode: ExternalTerminalMode;
   debugMode: boolean;
   terminalThemeMode: TerminalThemeMode;
   terminalThemeName: string;
@@ -57,7 +58,7 @@ const DEFAULTS: Settings = {
   gitPanelSide: "right",
   gitPanelActiveTab: "changes",
   gitPanelExpandedPaths: [],
-  useExternalTerminal: false,
+  externalTerminalMode: "internal",
   debugMode: false,
   terminalThemeMode: "follow-app",
   terminalThemeName: "auto",
@@ -187,6 +188,13 @@ export const useSettingsStore = create<SettingsStore>((set, get) => ({
 
     if (entries.keyboardShortcuts) {
       entries.keyboardShortcuts = { ...DEFAULTS.keyboardShortcuts, ...entries.keyboardShortcuts };
+    }
+
+    // 迁移旧的 useExternalTerminal 到新的 externalTerminalMode
+    const legacyExternalTerminal = (entries as Record<string, unknown>).useExternalTerminal;
+    if (legacyExternalTerminal === true && !entries.externalTerminalMode) {
+      entries.externalTerminalMode = "external";
+      await s.set("externalTerminalMode", "external");
     }
 
     set({ ...entries, resolvedTheme, loaded: true });

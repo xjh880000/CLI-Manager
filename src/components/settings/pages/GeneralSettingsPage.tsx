@@ -5,6 +5,7 @@ import { Select } from "@/components/ui/select";
 import {
   useSettingsStore,
   type DarkThemePalette,
+  type ExternalTerminalMode,
   type LightThemePalette,
   type SidebarDensity,
   type ThemeMode,
@@ -96,6 +97,13 @@ const SIDEBAR_DENSITY_OPTIONS: { value: SidebarDensity; label: string; descripti
   { value: "compact", label: "紧凑", description: "减少行高与缩进，显示更多条目" },
 ];
 
+const TERMINAL_MODE_OPTIONS: { value: ExternalTerminalMode; label: string; description: string }[] = [
+  { value: "internal", label: "内置终端", description: "应用内嵌终端，推荐日常使用" },
+  { value: "external", label: "外部终端", description: "使用 Windows Terminal 打开" },
+  { value: "vscode", label: "VS Code", description: "用 VSCode 打开项目文件夹" },
+  { value: "explorer", label: "文件资源管理器", description: "用系统资源管理器打开文件夹" },
+];
+
 function PaletteCard({
   active,
   label,
@@ -155,7 +163,7 @@ export function GeneralSettingsPage() {
   const fontFamily = useSettingsStore((s) => s.fontFamily);
   const defaultShell = useSettingsStore((s) => s.defaultShell);
   const sidebarDensity = useSettingsStore((s) => s.sidebarDensity);
-  const useExternalTerminal = useSettingsStore((s) => s.useExternalTerminal);
+  const externalTerminalMode = useSettingsStore((s) => s.externalTerminalMode);
   const debugMode = useSettingsStore((s) => s.debugMode);
   const setTheme = useSettingsStore((s) => s.setTheme);
   const update = useSettingsStore((s) => s.update);
@@ -308,17 +316,25 @@ export function GeneralSettingsPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-on-surface-variant">外部 PowerShell</span>
-              <button
-                className="switch ui-focus-ring"
-                data-on={useExternalTerminal ? "true" : "false"}
-                onClick={() => update("useExternalTerminal", !useExternalTerminal)}
-                aria-label={useExternalTerminal ? "关闭外部 PowerShell" : "开启外部 PowerShell"}
-                aria-pressed={useExternalTerminal}
-              >
-                <span className="switch-thumb" />
-              </button>
+            <div>
+              <label className="mb-1 block text-xs text-on-surface-variant">项目启动方式</label>
+              <div className="grid grid-cols-2 gap-2">
+                {TERMINAL_MODE_OPTIONS.map((opt) => {
+                  const active = externalTerminalMode === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      onClick={() => update("externalTerminalMode", opt.value)}
+                      className="ui-interactive ui-focus-ring ui-selection-card rounded-xl border px-3 py-2 text-left"
+                      data-selected={active ? "true" : "false"}
+                      aria-pressed={active}
+                    >
+                      <div className="text-sm font-semibold">{opt.label}</div>
+                      <div className="mt-0.5 text-[11px] leading-4 text-on-surface-variant">{opt.description}</div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="flex items-center justify-between">

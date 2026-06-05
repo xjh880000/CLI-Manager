@@ -115,3 +115,95 @@ pub async fn open_windows_terminal(tabs: Vec<ExternalTab>) -> Result<(), String>
 
     Ok(())
 }
+
+fn vscode_candidates() -> Vec<PathBuf> {
+    let mut candidates = vec![
+        PathBuf::from("code"),
+        PathBuf::from("code.cmd"),
+    ];
+
+    if let Ok(local_app_data) = std::env::var("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(&local_app_data)
+                .join("Programs")
+                .join("Microsoft VS Code")
+                .join("bin")
+                .join("code.cmd"),
+        );
+    }
+
+    if let Ok(program_files) = std::env::var("ProgramFiles") {
+        candidates.push(
+            PathBuf::from(&program_files)
+                .join("Microsoft VS Code")
+                .join("bin")
+                .join("code.cmd"),
+        );
+    }
+
+    candidates
+}
+
+#[tauri::command]
+pub async fn open_in_vscode(path: String) -> Result<(), String> {
+    let path = PathBuf::from(&path);
+    if !path.exists() {
+        return Err(format!("Path does not exist: {}", path.display()));
+    }
+
+    info!("open_in_vscode: code {}", path.display());
+
+    let path_arg = path.to_string_lossy().to_string();
+    let mut last_err: Option<std::io::Error> = None;
+
+    for candidate in vscode_candidates() {
+        match Command::new(&candidate).arg(&path_arg).spawn() {
+            Ok(_) => return Ok(()),
+            Err(err) => {
+                warn!("Failed to spawn {:?}: {}", candidate, err);
+                last_err = Some(err);
+            }
+        }
+    }
+
+    let err = last_err.unwrap_or_else(|| {
+        std::io::Error::new(ErrorKind::NotFound, "VSCode executable not found")
+    });
+
+    error!("Failed to open in VSCode: {}", err);
+    Err("未找到 VSCode (code 命令). 请确保已安装 VSCode 并添加到系统 PATH, 或在 VSCode 中运行 'Shell Command: Install code command in PATH'".to_string())
+}
+
+#[tauri::command]
+pub async fn open_in_explorer(path: String) -> Result<(), String> {
+    let path = PathBuf::from(&path);
+    if !path.exists() {
+        return Err(format!("Path does not exist: {}", path.display()));
+    }
+
+    info!("open_in_explorer: explorer {}", path.display());
+
+    #[cfg(target_os = "windows")]
+    {
+        Command::new("explorer")
+            .arg(path.to_string_lossy().to_string())
+            .spawn()
+            .map_err(|e| {
+                error!("Failed to open in Explorer: {}", e);
+                format!("Failed to open in Explorer: {}", e)
+            })?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new("open")
+            .arg(path.to_string_lossy().to_string())
+            .spawn()
+            .map_err(|e| {
+                error!("Failed to open in Finder: {}", e);
+                format!("Failed to open in Finder: {}", e)
+            })?;
+    }
+
+    Ok(())
+}

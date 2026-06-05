@@ -1,6 +1,18 @@
 # Changelog
 ## [Unreleased]
 
+### 项目启动方式下拉选择
+
+- 将侧栏底部的"外部终端"开关改为**下拉选择菜单**，支持 4 种启动方式：
+  - **内置终端**：应用内嵌终端（默认）
+  - **外部终端**：Windows Terminal
+  - **VS Code**：使用 `code` 命令打开项目文件夹
+  - **文件资源管理器**：使用系统资源管理器打开文件夹
+- 选项支持持久化保存，重启应用后保留用户选择
+- 设置页面同步更新，"终端与侧栏"区块改为卡片式选择器
+- 后端新增 `open_in_vscode` 和 `open_in_explorer` Tauri 命令
+- 迁移旧版 `useExternalTerminal` 布尔值到新的 `externalTerminalMode` 枚举
+
 ### 修复浅色终端主题 ANSI 彩色文字对比度不足
 
 - **问题原因**：浅色终端主题（Warm Paper / Cream Green / Ink Red / SaaS Analytics Dashboard / Tokyo Night Light）的 ANSI 色板颜色过浅（黄色、绿色、蓝色等），与浅色背景对比度不足（< 4.5:1），导致 Claude Code 等工具输出的彩色内容几乎不可见，选中后才因反色变清晰

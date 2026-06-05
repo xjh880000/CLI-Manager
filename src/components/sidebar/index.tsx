@@ -7,7 +7,8 @@ import type { Project, TreeNode as TNode, Group } from "../../lib/types";
 import { ConfigModal } from "../ConfigModal";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { SettingsModal } from "../SettingsModal";
-import { openWindowsTerminal } from "../../lib/externalTerminal";
+import { openWindowsTerminal, openInVSCode, openInExplorer } from "../../lib/externalTerminal";
+import type { ExternalTerminalMode } from "../../stores/settingsStore";
 import { TreeContext, type TreeActions } from "./TreeContext";
 import { Portal } from "../ui/Portal";
 import { toast } from "sonner";
@@ -55,7 +56,7 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
   const createSession = useTerminalStore((s) => s.createSession);
   const sessions = useTerminalStore((s) => s.sessions);
   const sessionStatuses = useTerminalStore((s) => s.sessionStatuses);
-  const useExternalTerminal = useSettingsStore((s) => s.useExternalTerminal);
+  const externalTerminalMode = useSettingsStore((s) => s.externalTerminalMode);
   const viewMode = useSettingsStore((s) => s.viewMode);
   const sidebarDensity = useSettingsStore((s) => s.sidebarDensity);
   const updateSetting = useSettingsStore((s) => s.update);
@@ -365,6 +366,20 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
     );
   }, []);
 
+  const openProjectInVSCode = useCallback(async (items: Project[]) => {
+    if (items.length === 0) return;
+    for (const project of items) {
+      await openInVSCode(project.path);
+    }
+  }, []);
+
+  const openProjectInExplorer = useCallback(async (items: Project[]) => {
+    if (items.length === 0) return;
+    for (const project of items) {
+      await openInExplorer(project.path);
+    }
+  }, []);
+
   const openProjectInternal = async (project: Project) => {
     const title = project.cli_tool ? `${project.name} (${project.cli_tool})` : project.name;
     let envVars: Record<string, string> | undefined;
@@ -384,13 +399,27 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
 
   const openProjects = async (items: Project[]) => {
     if (items.length === 0) return;
-    if (compactMode || useExternalTerminal) {
-      await openProjectExternally(items);
-      return;
-    }
 
-    for (const project of items) {
-      await openProjectInternal(project);
+    switch (externalTerminalMode) {
+      case "external":
+        await openProjectExternally(items);
+        break;
+      case "vscode":
+        await openProjectInVSCode(items);
+        break;
+      case "explorer":
+        await openProjectInExplorer(items);
+        break;
+      case "internal":
+      default:
+        if (compactMode) {
+          await openProjectExternally(items);
+        } else {
+          for (const project of items) {
+            await openProjectInternal(project);
+          }
+        }
+        break;
     }
   };
 
@@ -498,7 +527,7 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
       walk(groupId);
       await openProjects(projects.filter((p) => p.group_id && groupIds.has(p.group_id)));
     },
-    [groups, projects, openProjectExternally, compactMode, useExternalTerminal, createSession]
+    [groups, projects, openProjectExternally, openProjectInVSCode, openProjectInExplorer, compactMode, externalTerminalMode, createSession]
   );
 
   const filteredProjects = searchQuery
@@ -681,10 +710,13 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
       <div className="ui-sidebar-footer">
         <SidebarFooter
           collapsed={compactMode ? false : sidebarCollapsed}
-          useExternalTerminal={useExternalTerminal}
+          externalTerminalMode={externalTerminalMode}
           compactModeEnabled={viewMode === "compact"}
-          onToggleExternalTerminal={() => {
-            void updateSetting("useExternalTerminal", !useExternalTerminal);
+          onExternalTerminalModeChange={(mode: ExternalTerminalMode) => {
+            void updateSetting("externalTerminalMode", mode);
+          }}
+          onToggleExternalTerminal={(enabled: boolean) => {
+            void updateSetting("externalTerminalMode", enabled ? "external" : "internal");
           }}
           onToggleCompactMode={() => {
             void updateSetting("viewMode", viewMode === "compact" ? "standard" : "compact");
