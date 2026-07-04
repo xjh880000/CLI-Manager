@@ -3,6 +3,8 @@ import { useTerminalStore } from "../stores/terminalStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { useCommandPaletteStore } from "../components/CommandPalette";
 import { useHistoryStore } from "../stores/historyStore";
+import { useFileTreeStore } from "../stores/fileTreeStore";
+import { toast } from "sonner";
 
 /** Convert a KeyboardEvent to a combo string like "Ctrl+Shift+T" */
 export function eventToCombo(e: KeyboardEvent): string {
@@ -99,6 +101,71 @@ export function useKeyboardShortcuts() {
         !!target?.closest(".xterm") ||
         !!target?.closest("[contenteditable='true']")
       ) {
+        return;
+      }
+
+      // 文件树操作快捷键
+      const fileTreeState = useFileTreeStore.getState();
+
+      // F2 重命名
+      if (combo === "F2") {
+        const selectedPath = fileTreeState.selectedPath;
+        if (selectedPath) {
+          e.preventDefault();
+          fileTreeState.startRename(selectedPath);
+        }
+        return;
+      }
+
+      // Ctrl+C 复制文件
+      if (combo === "Ctrl+C") {
+        const selectedPath = fileTreeState.selectedPath;
+        if (selectedPath) {
+          e.preventDefault();
+          fileTreeState.copyFile(selectedPath);
+          toast.success("已复制");
+        }
+        return;
+      }
+
+      // Ctrl+X 剪切文件
+      if (combo === "Ctrl+X") {
+        const selectedPath = fileTreeState.selectedPath;
+        if (selectedPath) {
+          e.preventDefault();
+          fileTreeState.cutFile(selectedPath);
+          toast.success("已剪切");
+        }
+        return;
+      }
+
+      // Ctrl+V 粘贴文件
+      if (combo === "Ctrl+V") {
+        const { focusedPath, currentProjectPath, clipboard } = fileTreeState;
+        console.log("[Shortcut] Ctrl+V: focusedPath =", focusedPath, "currentProjectPath =", currentProjectPath);
+        // 目标目录：优先用聚焦路径，否则用项目根目录
+        const targetDir = focusedPath || currentProjectPath;
+        console.log("[Shortcut] Ctrl+V: targetDir =", targetDir);
+        if (!targetDir) return;
+
+        e.preventDefault();
+
+        // 优先使用内部剪贴板
+        if (clipboard) {
+          fileTreeState.pasteFile(targetDir).then((success) => {
+            if (success) toast.success("已粘贴");
+            else toast.error("粘贴失败，目标可能已存在");
+          });
+        } else {
+          // 尝试从系统剪贴板粘贴外部文件
+          fileTreeState.pasteExternalFiles(targetDir).then((count) => {
+            if (count > 0) {
+              toast.success(`已粘贴 ${count} 个文件`);
+            } else {
+              toast.error("剪贴板中没有可粘贴的文件");
+            }
+          });
+        }
         return;
       }
 

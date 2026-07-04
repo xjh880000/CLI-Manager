@@ -41,6 +41,14 @@ interface FileTreeState {
   currentProjectPath: string | null;
   isEditing: boolean;
   editContent: string;
+  // 重命名状态
+  isRenaming: boolean;
+  renamingPath: string | null;
+  renamingName: string;
+  // 剪贴板状态（复制/剪切）
+  clipboard: { path: string; isCut: boolean } | null;
+  // 当前聚焦的路径（文件或文件夹），用于粘贴目标
+  focusedPath: string | null;
 
   openPanel: () => void;
   closePanel: () => void;
@@ -62,6 +70,18 @@ interface FileTreeState {
   createFolder: (folderPath: string) => Promise<boolean>;
   deleteFile: (filePath: string) => Promise<boolean>;
   renameFile: (oldPath: string, newPath: string) => Promise<boolean>;
+  // 重命名操作
+  startRename: (path: string) => void;
+  cancelRename: () => void;
+  setRenamingName: (name: string) => void;
+  confirmRename: () => Promise<boolean>;
+  // 剪贴板操作
+  copyFile: (path: string) => void;
+  cutFile: (path: string) => void;
+  pasteFile: (targetDir: string) => Promise<boolean>;
+  pasteExternalFiles: (targetDir: string) => Promise<number>;
+  // 聚焦路径
+  setFocusedPath: (path: string | null) => void;
 }
 
 // 将 Git 状态合并到文件树节点
@@ -123,6 +143,11 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
   currentProjectPath: null,
   isEditing: false,
   editContent: "",
+  isRenaming: false,
+  renamingPath: null,
+  renamingName: "",
+  clipboard: null,
+  focusedPath: null,
 
   openPanel: () => set({ isOpen: true }),
   closePanel: () => set({ isOpen: false }),
@@ -314,5 +339,124 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
       console.error("rename_file failed:", err);
       return false;
     }
+  },
+
+  // 重命名操作
+  startRename: (path: string) => {
+    const fileName = path.split(/[/\\]/).pop() || "";
+    set({ isRenaming: true, renamingPath: path, renamingName: fileName });
+  },
+
+  cancelRename: () => {
+    set({ isRenaming: false, renamingPath: null, renamingName: "" });
+  },
+
+  setRenamingName: (name: string) => {
+    set({ renamingName: name });
+  },
+
+  confirmRename: async () => {
+    const { renamingPath, renamingName } = get();
+    if (!renamingPath || !renamingName.trim()) return false;
+
+    const oldName = renamingPath.split(/[/\\]/).pop() || "";
+    if (renamingName.trim() === oldName) {
+      // 名称未改变，直接取消
+      set({ isRenaming: false, renamingPath: null, renamingName: "" });
+      return true;
+    }
+
+    // 构建新路径
+    const dirPath = renamingPath.replace(/[/\\][^/\\]+$/, "");
+    const separator = dirPath.includes("\\") ? "\\" : "/";
+    const newPath = `${dirPath}${separator}${renamingName.trim()}`;
+
+    const success = await get().renameFile(renamingPath, newPath);
+    set({ isRenaming: false, renamingPath: null, renamingName: "" });
+    return success;
+  },
+
+  // 剪贴板操作
+  copyFile: (path: string) => {
+    set({ clipboard: { path, isCut: false } });
+  },
+
+  cutFile: (path: string) => {
+    set({ clipboard: { path, isCut: true } });
+  },
+
+  pasteFile: async (targetDir: string) => {
+    const { clipboard } = get();
+    if (!clipboard) return false;
+
+    const sourceName = clipboard.path.split(/[\\/]/).pop() || "";
+    const separator = targetDir.includes("\\") ? "\\" : "/";
+    const destPath = `${targetDir}${separator}${sourceName}`;
+
+    try {
+      if (clipboard.isCut) {
+        await invoke("move_file", { sourcePath: clipboard.path, destPath });
+      } else {
+        await invoke("copy_file", { sourcePath: clipboard.path, destPath });
+      }
+      // 刷新文件树
+      const projectPath = get().currentProjectPath;
+      if (projectPath) {
+        await get().loadTree(projectPath);
+      }
+      // 剪切后清空剪贴板
+      if (clipboard.isCut) {
+        set({ clipboard: null });
+      }
+      return true;
+    } catch (err) {
+      console.error("paste failed:", err);
+      return false;
+    }
+  },
+
+  // 从系统剪贴板粘贴外部文件
+  pasteExternalFiles: async (targetDir: string): Promise<number> => {
+    try {
+      console.log("[FileTree] pasteExternalFiles: targetDir =", targetDir);
+      const files = await invoke<string[]>("get_clipboard_files");
+      console.log("[FileTree] pasteExternalFiles: files from clipboard =", files);
+      if (!files || files.length === 0) return 0;
+
+      let successCount = 0;
+      const separator = targetDir.includes("\\") ? "\\" : "/";
+      console.log("[FileTree] pasteExternalFiles: separator =", separator);
+
+      for (const sourcePath of files) {
+        const sourceName = sourcePath.split(/[\\/]/).pop() || "";
+        const destPath = `${targetDir}${separator}${sourceName}`;
+        console.log(`[FileTree] pasteExternalFiles: copying ${sourcePath} -> ${destPath}`);
+
+        try {
+          await invoke("copy_file", { sourcePath, destPath });
+          successCount++;
+        } catch (err) {
+          console.error(`粘贴文件失败: ${sourcePath}`, err);
+        }
+      }
+
+      // 刷新文件树
+      if (successCount > 0) {
+        const projectPath = get().currentProjectPath;
+        if (projectPath) {
+          await get().loadTree(projectPath);
+        }
+      }
+
+      return successCount;
+    } catch (err) {
+      console.error("读取剪贴板失败:", err);
+      return 0;
+    }
+  },
+
+  // 聚焦路径
+  setFocusedPath: (path: string | null) => {
+    set({ focusedPath: path });
   },
 }));

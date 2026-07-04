@@ -23,6 +23,7 @@ interface Settings {
   defaultShell: string;
   sidebarWidth: number;
   historySidebarWidth: number;
+  gitPanelWidth: number;
   gitPanelLeftRatio: number;
   gitPanelSide: GitPanelSide;
   gitPanelActiveTab: "changes" | "allFiles";
@@ -54,6 +55,7 @@ const DEFAULTS: Settings = {
   defaultShell: "powershell.exe",
   sidebarWidth: 280,
   historySidebarWidth: 300,
+  gitPanelWidth: 500,
   gitPanelLeftRatio: 0.5,
   gitPanelSide: "right",
   gitPanelActiveTab: "changes",

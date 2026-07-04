@@ -208,6 +208,9 @@ pub fn run() {
             commands::file_tree::create_folder,
             commands::file_tree::delete_file,
             commands::file_tree::rename_file,
+            commands::file_tree::copy_file,
+            commands::file_tree::move_file,
+            commands::file_tree::get_clipboard_files,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

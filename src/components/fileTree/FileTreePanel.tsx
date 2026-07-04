@@ -16,6 +16,7 @@ export function FileTreePanel() {
     closePanel,
     loadTree,
     toggleExpand,
+    selectedPath,
   } = useFileTreeStore();
 
   const projects = useProjectStore((s) => s.projects);
@@ -111,10 +112,11 @@ export function FileTreePanel() {
       ) : (
         <FileTreeList
           tree={tree}
-          selectedPath={null}
+          selectedPath={selectedPath}
           expandedPaths={expandedPaths}
           onSelectFile={handleSelectFile}
           onToggleExpand={toggleExpand}
+          projectPath={currentProjectPath}
         />
       )}
     </div>

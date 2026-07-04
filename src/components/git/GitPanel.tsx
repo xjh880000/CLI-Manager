@@ -9,6 +9,8 @@ import { FileTreeList } from "../fileTree/FileTreeList";
 import { toast } from "sonner";
 import type { FileTreeNode } from "../../stores/fileTreeStore";
 import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import remarkBreaks from "remark-breaks";
 
 // 检查文件是否为 Markdown 文件
 function isMarkdownFile(filePath: string | null): boolean {
@@ -63,9 +65,13 @@ export function GitPanel() {
 
   const gitPanelLeftRatio = useSettingsStore((s) => s.gitPanelLeftRatio);
   const gitPanelSide = useSettingsStore((s) => s.gitPanelSide);
+  const gitPanelWidth = useSettingsStore((s) => s.gitPanelWidth);
   const updateSetting = useSettingsStore((s) => s.update);
   const isLeftSide = gitPanelSide === "left";
   const [copied, setCopied] = useState(false);
+  const [markdownViewMode, setMarkdownViewMode] = useState<"rendered" | "source">("rendered");
+  const [showCopyMenu, setShowCopyMenu] = useState(false);
+  const copyMenuRef = useRef<HTMLDivElement>(null);
   const activeTab = useSettingsStore((s) => s.gitPanelActiveTab);
   const [changesViewMode, setChangesViewMode] = useState<"flat" | "tree">("flat");
   const [showNewFileInput, setShowNewFileInput] = useState(false);
@@ -114,14 +120,13 @@ export function GitPanel() {
   const dragging = useRef(false);
   const startX = useRef(0);
   const startWidth = useRef(0);
-  const [panelWidth, setPanelWidth] = useState(500);
 
   const handleDragStart = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault();
       dragging.current = true;
       startX.current = e.clientX;
-      startWidth.current = panelWidth;
+      startWidth.current = gitPanelWidth;
 
       const handleMouseMove = (ev: MouseEvent) => {
         if (!dragging.current) return;
@@ -133,7 +138,7 @@ export function GitPanel() {
 
         const maxW = window.innerWidth - 400;
         const newWidth = Math.max(280, Math.min(maxW, startWidth.current + delta));
-        setPanelWidth(newWidth);
+        updateSetting("gitPanelWidth", newWidth);
 
         // 检测是否拖动到屏幕另一侧（超过中心线）
         const centerX = window.innerWidth / 2;
@@ -158,7 +163,7 @@ export function GitPanel() {
       document.addEventListener("mousemove", handleMouseMove);
       document.addEventListener("mouseup", handleMouseUp);
     },
-    [panelWidth, gitPanelSide, isLeftSide, updateSetting]
+    [gitPanelWidth, gitPanelSide, isLeftSide, updateSetting]
   );
 
   // Column divider drag (between git changes and file tree)
@@ -227,15 +232,44 @@ export function GitPanel() {
     [selectFile, clearSelection]
   );
 
-  // 复制文件内容
-  const handleCopyContent = useCallback(() => {
+  // 双击文件 - 直接进入编辑模式
+  const handleDoubleClickFile = useCallback(
+    async (filePath: string) => {
+      // 先选择文件并等待内容加载
+      await selectFile(filePath);
+      clearSelection();
+      // 等待状态更新后进入编辑模式
+      setTimeout(() => {
+        startEditing();
+      }, 50);
+    },
+    [selectFile, clearSelection, startEditing]
+  );
+
+  // 复制文件内容（源码）
+  const handleCopySource = useCallback(() => {
     if (selectedFileContent) {
       navigator.clipboard.writeText(selectedFileContent);
       setCopied(true);
-      toast.success("已复制内容到剪贴板");
+      setShowCopyMenu(false);
+      toast.success("已复制 Markdown 源码");
       setTimeout(() => setCopied(false), 2000);
     }
   }, [selectedFileContent]);
+
+  // 复制渲染后的纯文本
+  const handleCopyRendered = useCallback(() => {
+    if (selectedFileContent && markdownPreviewRef.current) {
+      const text = markdownPreviewRef.current.innerText || markdownPreviewRef.current.textContent || "";
+      navigator.clipboard.writeText(text);
+      setCopied(true);
+      setShowCopyMenu(false);
+      toast.success("已复制渲染文本");
+      setTimeout(() => setCopied(false), 2000);
+    }
+  }, [selectedFileContent]);
+
+  const markdownPreviewRef = useRef<HTMLDivElement>(null);
 
   // 保存文件
   const handleSave = useCallback(async () => {
@@ -329,10 +363,14 @@ export function GitPanel() {
   useEffect(() => {
     const targetPath = selectedPath || selectedFile;
     if (!targetPath) return;
+
+    let pendingDelete = false;
+    const fileName = targetPath.split(/[/\\]/).pop() || targetPath;
+
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Delete" && !isEditing && !showNewFileInput) {
-        const fileName = targetPath.split(/[/\\]/).pop() || targetPath;
-        toast("删除文件?", {
+      if (e.key === "Delete" && !isEditing && !showNewFileInput && !pendingDelete) {
+        pendingDelete = true;
+        const toastId = toast("删除文件?", {
           description: fileName,
           action: {
             label: "确认删除",
@@ -344,10 +382,35 @@ export function GitPanel() {
               } else {
                 toast.error("删除失败");
               }
+              pendingDelete = false;
             },
           },
-          duration: 5000,
+          duration: 8000,
         });
+
+        // 监听 Enter 键确认删除
+        const enterHandler = (ev: KeyboardEvent) => {
+          if (ev.key === "Enter" && pendingDelete) {
+            toast.dismiss(toastId);
+            deleteFile(targetPath).then((success) => {
+              if (success) {
+                toast.success("已删除");
+                if (selectedFile) clearSelection();
+              } else {
+                toast.error("删除失败");
+              }
+              pendingDelete = false;
+            });
+            window.removeEventListener("keydown", enterHandler);
+          }
+        };
+        window.addEventListener("keydown", enterHandler);
+
+        // 8秒后自动移除监听器
+        setTimeout(() => {
+          window.removeEventListener("keydown", enterHandler);
+          pendingDelete = false;
+        }, 8000);
       }
     };
     window.addEventListener("keydown", handler);
@@ -374,6 +437,18 @@ export function GitPanel() {
     return () => window.removeEventListener("keydown", handler);
   }, [isEditing, handleSave]);
 
+  // 点击外部关闭复制菜单
+  useEffect(() => {
+    if (!showCopyMenu) return;
+    const handler = (e: MouseEvent) => {
+      if (copyMenuRef.current && !copyMenuRef.current.contains(e.target as Node)) {
+        setShowCopyMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", handler);
+    return () => document.removeEventListener("mousedown", handler);
+  }, [showCopyMenu]);
+
   if (!isOpen) return null;
 
   const leftPct = `${gitPanelLeftRatio * 100}%`;
@@ -383,7 +458,7 @@ export function GitPanel() {
     <div
       className="relative flex flex-col border-border bg-bg-secondary h-full"
       style={{
-        width: `${panelWidth}px`,
+        width: `${gitPanelWidth}px`,
         flexShrink: 0,
         borderLeft: isLeftSide ? "none" : "1px solid var(--border)",
         borderRight: isLeftSide ? "1px solid var(--border)" : "none",
@@ -503,12 +578,22 @@ export function GitPanel() {
                         : `${selectedFileSize} B`}
                     </span>
                   )}
+                  {/* Markdown 视图切换按钮 */}
+                  {isMarkdownFile(selectedPath) && !isEditing && !selectedMimeType && (
+                    <button
+                      onClick={() => setMarkdownViewMode(markdownViewMode === "rendered" ? "source" : "rendered")}
+                      className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
+                      title={markdownViewMode === "rendered" ? "查看源码" : "查看渲染"}
+                    >
+                      {markdownViewMode === "rendered" ? <FileCode2 size={11} /> : <FileText size={11} />}
+                    </button>
+                  )}
                   {/* 编辑按钮 */}
                   {!selectedMimeType && !isEditing && (
                     <button
                       onClick={startEditing}
                       className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
-                      title="编辑文件"
+                      title="编辑文件 (双击文件)"
                     >
                       <Pencil size={11} />
                     </button>
@@ -523,15 +608,41 @@ export function GitPanel() {
                       <Save size={11} />
                     </button>
                   )}
-                  {/* 复制内容按钮 */}
-                  <button
-                    onClick={handleCopyContent}
-                    disabled={!selectedFileContent || !!selectedMimeType}
-                    className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
-                    title="复制内容"
-                  >
-                    {copied ? <Check size={11} className="text-green-500" /> : <Copy size={11} />}
-                  </button>
+                  {/* 复制内容按钮（下拉菜单） */}
+                  <div className="relative" ref={copyMenuRef}>
+                    <button
+                      onClick={() => {
+                        if (isMarkdownFile(selectedPath)) {
+                          setShowCopyMenu(!showCopyMenu);
+                        } else {
+                          handleCopySource();
+                        }
+                      }}
+                      disabled={!selectedFileContent || !!selectedMimeType}
+                      className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
+                      title="复制内容"
+                    >
+                      {copied ? <Check size={11} className="text-green-500" /> : <Copy size={11} />}
+                    </button>
+                    {showCopyMenu && isMarkdownFile(selectedPath) && (
+                      <div className="absolute right-0 top-full mt-1 bg-bg-secondary border border-border rounded-lg shadow-xl py-1 z-50 min-w-[140px]">
+                        <button
+                          onClick={handleCopySource}
+                          className="flex items-center gap-2 w-full px-3 py-1.5 text-[11px] text-text-primary hover:bg-accent/15 transition-colors"
+                        >
+                          <Copy size={11} className="text-text-tertiary" />
+                          <span>复制源码</span>
+                        </button>
+                        <button
+                          onClick={handleCopyRendered}
+                          className="flex items-center gap-2 w-full px-3 py-1.5 text-[11px] text-text-primary hover:bg-accent/15 transition-colors"
+                        >
+                          <FileText size={11} className="text-text-tertiary" />
+                          <span>复制渲染文本</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
                 <div className="flex-1 overflow-auto bg-bg-primary min-h-0">
                   {contentLoading ? (
@@ -552,9 +663,17 @@ export function GitPanel() {
                         spellCheck={false}
                       />
                     ) : isMarkdownFile(selectedPath) ? (
-                      <div className="p-3 markdown-preview prose prose-sm prose-invert max-w-none">
-                        <Markdown>{selectedFileContent || ""}</Markdown>
-                      </div>
+                      markdownViewMode === "rendered" ? (
+                        <div ref={markdownPreviewRef} className="p-3 markdown-preview prose prose-sm prose-invert max-w-none">
+                          <Markdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+                            {selectedFileContent || ""}
+                          </Markdown>
+                        </div>
+                      ) : (
+                        <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
+                          {selectedFileContent || ""}
+                        </pre>
+                      )
                     ) : (
                       <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
                         {selectedFileContent || ""}
@@ -686,6 +805,7 @@ export function GitPanel() {
                     selectedPath={selectedPath}
                     expandedPaths={expandedPaths}
                     onSelectFile={handleSelectTreeFile}
+                    onDoubleClickFile={handleDoubleClickFile}
                     onToggleExpand={toggleExpand}
                     projectPath={currentProjectPath}
                   />
@@ -705,6 +825,7 @@ export function GitPanel() {
                     selectedPath={selectedPath}
                     expandedPaths={expandedPaths}
                     onSelectFile={handleSelectTreeFile}
+                    onDoubleClickFile={handleDoubleClickFile}
                     onToggleExpand={toggleExpand}
                     projectPath={currentProjectPath}
                   />

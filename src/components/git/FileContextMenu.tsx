@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, Clipboard, Trash2, Pencil, Check, X, FilePlus, FolderPlus } from "lucide-react";
+import { Copy, Clipboard, Trash2, Pencil, Check, X, FilePlus, FolderPlus, Scissors, ClipboardPaste } from "lucide-react";
 import { toast } from "sonner";
 import { useFileTreeStore } from "../../stores/fileTreeStore";
 
@@ -9,18 +9,25 @@ interface FileContextMenuProps {
   filePath: string;
   projectPath: string | null;
   isDir?: boolean;
+  isRootArea?: boolean;
   onClose: () => void;
 }
 
-export function FileContextMenu({ x, y, filePath, projectPath, isDir, onClose }: FileContextMenuProps) {
+export function FileContextMenu({ x, y, filePath, projectPath, isDir, isRootArea, onClose }: FileContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
-  const [isRenaming, setIsRenaming] = useState(false);
-  const [newName, setNewName] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
   const [creatingType, setCreatingType] = useState<"file" | "folder" | null>(null);
   const [creatingName, setCreatingName] = useState("");
   const creatingInputRef = useRef<HTMLInputElement>(null);
-  const { deleteFile, renameFile, createFile, createFolder } = useFileTreeStore();
+  const {
+    deleteFile,
+    createFile,
+    createFolder,
+    startRename,
+    copyFile,
+    cutFile,
+    pasteFile,
+    clipboard,
+  } = useFileTreeStore();
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -66,48 +73,49 @@ export function FileContextMenu({ x, y, filePath, projectPath, isDir, onClose }:
     onClose();
   };
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
     const fileName = filePath.split(/[/\\]/).pop() || filePath;
-    if (confirm(`确定要删除 "${fileName}" 吗？`)) {
-      const success = await deleteFile(filePath);
-      if (success) {
-        toast.success("已删除");
-      } else {
-        toast.error("删除失败");
-      }
-    }
+    const toastId = toast(`删除 "${fileName}" ?`, {
+      description: "此操作不可撤销",
+      action: {
+        label: "确认删除",
+        onClick: async () => {
+          const success = await deleteFile(filePath);
+          if (success) {
+            toast.success("已删除");
+          } else {
+            toast.error("删除失败");
+          }
+        },
+      },
+      duration: 8000,
+    });
     onClose();
+
+    // 监听 Enter 键确认删除
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Enter") {
+        toast.dismiss(toastId);
+        deleteFile(filePath).then((success) => {
+          if (success) {
+            toast.success("已删除");
+          } else {
+            toast.error("删除失败");
+          }
+        });
+        window.removeEventListener("keydown", handleKeyDown);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+
+    // 5秒后自动移除监听器
+    setTimeout(() => {
+      window.removeEventListener("keydown", handleKeyDown);
+    }, 8000);
   };
 
   const handleStartRename = () => {
-    const fileName = filePath.split(/[/\\]/).pop() || "";
-    setNewName(fileName);
-    setIsRenaming(true);
-    setTimeout(() => inputRef.current?.focus(), 50);
-  };
-
-  const handleConfirmRename = async () => {
-    if (!newName.trim() || newName === filePath.split(/[/\\]/).pop()) {
-      setIsRenaming(false);
-      return;
-    }
-
-    // 构建新路径
-    const dirPath = filePath.replace(/[/\\][^/\\]+$/, "");
-    const newPath = `${dirPath}/${newName.trim()}`;
-
-    const success = await renameFile(filePath, newPath);
-    if (success) {
-      toast.success("已重命名");
-    } else {
-      toast.error("重命名失败，文件可能已存在");
-    }
-    setIsRenaming(false);
-    onClose();
-  };
-
-  const handleCancelRename = () => {
-    setIsRenaming(false);
+    startRename(filePath);
     onClose();
   };
 
@@ -197,41 +205,28 @@ export function FileContextMenu({ x, y, filePath, projectPath, isDir, onClose }:
     );
   }
 
-  if (isRenaming) {
-    return (
-      <div
-        ref={menuRef}
-        className="fixed z-[9999] bg-bg-secondary border border-border rounded-lg shadow-xl p-2"
-        style={{ left: adjustedX, top: adjustedY }}
-      >
-        <div className="flex items-center gap-1">
-          <input
-            ref={inputRef}
-            type="text"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") handleConfirmRename();
-              if (e.key === "Escape") handleCancelRename();
-            }}
-            className="flex-1 bg-bg-primary border border-border rounded px-2 py-1 text-[12px] text-text-primary focus:outline-none focus:border-accent"
-          />
-          <button
-            onClick={handleConfirmRename}
-            className="p-1 rounded hover:bg-accent/20 text-accent transition-colors"
-          >
-            <Check size={12} />
-          </button>
-          <button
-            onClick={handleCancelRename}
-            className="p-1 rounded hover:bg-bg-tertiary text-text-tertiary transition-colors"
-          >
-            <X size={12} />
-          </button>
-        </div>
-      </div>
-    );
-  }
+  const handleCopy = () => {
+    copyFile(filePath);
+    toast.success("已复制");
+    onClose();
+  };
+
+  const handleCut = () => {
+    cutFile(filePath);
+    toast.success("已剪切");
+    onClose();
+  };
+
+  const handlePaste = async () => {
+    const targetDir = isDir ? filePath : filePath.replace(/[/\\][^/\\]+$/, "");
+    const success = await pasteFile(targetDir);
+    if (success) {
+      toast.success("已粘贴");
+    } else {
+      toast.error("粘贴失败，目标可能已存在");
+    }
+    onClose();
+  };
 
   return (
     <div
@@ -241,13 +236,23 @@ export function FileContextMenu({ x, y, filePath, projectPath, isDir, onClose }:
     >
       <MenuItem icon={<FilePlus size={13} />} label="新建文件" onClick={() => handleStartCreate("file")} />
       <MenuItem icon={<FolderPlus size={13} />} label="新建文件夹" onClick={() => handleStartCreate("folder")} />
-      <div className="border-t border-border my-1" />
-      <MenuItem icon={<Copy size={13} />} label="复制路径" onClick={handleCopyPath} />
-      <MenuItem icon={<Clipboard size={13} />} label="复制相对路径" onClick={handleCopyRelativePath} />
-      <MenuItem icon={<Copy size={13} />} label="复制文件名" onClick={handleCopyFileName} />
-      <div className="border-t border-border my-1" />
-      <MenuItem icon={<Pencil size={13} />} label="重命名" onClick={handleStartRename} />
-      <MenuItem icon={<Trash2 size={13} />} label="删除" onClick={handleDelete} danger />
+      {!isRootArea && (
+        <>
+          <div className="border-t border-border my-1" />
+          <MenuItem icon={<Copy size={13} />} label="复制" onClick={handleCopy} />
+          <MenuItem icon={<Scissors size={13} />} label="剪切" onClick={handleCut} />
+          {clipboard && (
+            <MenuItem icon={<ClipboardPaste size={13} />} label="粘贴" onClick={handlePaste} />
+          )}
+          <div className="border-t border-border my-1" />
+          <MenuItem icon={<Copy size={13} />} label="复制路径" onClick={handleCopyPath} />
+          <MenuItem icon={<Clipboard size={13} />} label="复制相对路径" onClick={handleCopyRelativePath} />
+          <MenuItem icon={<Copy size={13} />} label="复制文件名" onClick={handleCopyFileName} />
+          <div className="border-t border-border my-1" />
+          <MenuItem icon={<Pencil size={13} />} label="重命名 (F2)" onClick={handleStartRename} />
+          <MenuItem icon={<Trash2 size={13} />} label="删除" onClick={handleDelete} danger />
+        </>
+      )}
     </div>
   );
 }

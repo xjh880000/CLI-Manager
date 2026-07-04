@@ -269,6 +269,128 @@ pub async fn rename_file(old_path: String, new_path: String) -> Result<(), Strin
     .map_err(|e| format!("Task failed: {}", e))?
 }
 
+/// 递归复制目录
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("创建目录失败: {}", e))?;
+
+    for entry in fs::read_dir(src).map_err(|e| format!("读取目录失败: {}", e))? {
+        let entry = entry.map_err(|e| format!("读取目录项失败: {}", e))?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+
+        if src_path.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            fs::copy(&src_path, &dst_path).map_err(|e| format!("复制文件失败: {}", e))?;
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn copy_file(source_path: String, dest_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let src = std::path::Path::new(&source_path);
+        let dst = std::path::Path::new(&dest_path);
+
+        if !src.exists() {
+            return Err(format!("源文件不存在: {}", source_path));
+        }
+        if dst.exists() {
+            return Err(format!("目标文件已存在: {}", dest_path));
+        }
+
+        // 确保目标父目录存在
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+        }
+
+        if src.is_dir() {
+            copy_dir_recursive(src, dst)?;
+        } else {
+            fs::copy(src, dst).map_err(|e| format!("复制文件失败: {}", e))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn move_file(source_path: String, dest_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let src = std::path::Path::new(&source_path);
+        let dst = std::path::Path::new(&dest_path);
+
+        if !src.exists() {
+            return Err(format!("源文件不存在: {}", source_path));
+        }
+        if dst.exists() {
+            return Err(format!("目标文件已存在: {}", dest_path));
+        }
+
+        // 确保目标父目录存在
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {}", e))?;
+        }
+
+        // 先尝试直接重命名（同盘快速移动）
+        if fs::rename(src, dst).is_ok() {
+            return Ok(());
+        }
+
+        // 跨盘：复制后删除
+        if src.is_dir() {
+            copy_dir_recursive(src, dst)?;
+            fs::remove_dir_all(src).map_err(|e| format!("删除源目录失败: {}", e))?;
+        } else {
+            fs::copy(src, dst).map_err(|e| format!("复制文件失败: {}", e))?;
+            fs::remove_file(src).map_err(|e| format!("删除源文件失败: {}", e))?;
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+}
+
+/// 从系统剪贴板读取文件路径列表
+#[tauri::command]
+pub async fn get_clipboard_files() -> Result<Vec<String>, String> {
+    tokio::task::spawn_blocking(move || {
+        let mut clipboard = arboard::Clipboard::new()
+            .map_err(|e| format!("无法访问剪贴板: {}", e))?;
+
+        // 尝试读取文件列表（仅Windows支持）
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(files) = clipboard.get().file_list() {
+                let paths: Vec<String> = files
+                    .iter()
+                    .map(|p| p.to_string_lossy().to_string())
+                    .collect();
+                if !paths.is_empty() {
+                    return Ok(paths);
+                }
+            }
+        }
+
+        // 备用：读取文本，检查是否是有效的文件路径
+        if let Ok(text) = clipboard.get_text() {
+            let text = text.trim().to_string();
+            if !text.is_empty() {
+                let path = std::path::Path::new(&text);
+                if path.exists() {
+                    return Ok(vec![text]);
+                }
+            }
+        }
+
+        Ok(Vec::new())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+}
+
 fn base64_encode(bytes: &[u8]) -> String {
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut result = Vec::with_capacity((bytes.len() + 2) / 3 * 4);

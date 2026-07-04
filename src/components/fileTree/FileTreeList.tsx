@@ -1,6 +1,7 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 import { ChevronRight, ChevronDown, Folder, FolderOpen } from "lucide-react";
 import type { FileTreeNode } from "../../stores/fileTreeStore";
+import { useFileTreeStore } from "../../stores/fileTreeStore";
 import { FileContextMenu } from "../git/FileContextMenu";
 
 interface FileTreeNodeProps {
@@ -8,9 +9,19 @@ interface FileTreeNodeProps {
   depth: number;
   selectedPath: string | null;
   expandedPaths: Set<string>;
+  clipboardPath: string | null;
+  isClipboardCut: boolean;
+  isRenaming: boolean;
+  renamingPath: string | null;
+  renamingName: string;
   onSelectFile: (path: string) => void;
+  onDoubleClickFile?: (path: string) => void;
   onToggleExpand: (path: string) => void;
   onContextMenu: (e: React.MouseEvent, filePath: string, isDir: boolean) => void;
+  onSetFocusedPath: (path: string) => void;
+  onSetRenamingName: (name: string) => void;
+  onConfirmRename: () => void;
+  onCancelRename: () => void;
 }
 
 // Git 状态颜色映射
@@ -295,26 +306,60 @@ function FileTreeNodeItem({
   depth,
   selectedPath,
   expandedPaths,
+  clipboardPath,
+  isClipboardCut,
+  isRenaming,
+  renamingPath,
+  renamingName,
   onSelectFile,
+  onDoubleClickFile,
   onToggleExpand,
   onContextMenu,
+  onSetFocusedPath,
+  onSetRenamingName,
+  onConfirmRename,
+  onCancelRename,
 }: FileTreeNodeProps) {
   const isSelected = selectedPath === node.path;
   const isExpanded = expandedPaths.has(node.path);
   const gitStyle = getGitStatusStyle(node.gitStatus);
+  const isClipboardTarget = clipboardPath === node.path;
+  const isCut = isClipboardTarget && isClipboardCut;
+
+  // 内联重命名
+  const isRenamingThis = isRenaming && renamingPath === node.path;
+  const renameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (isRenamingThis) {
+      setTimeout(() => renameInputRef.current?.focus(), 50);
+    }
+  }, [isRenamingThis]);
+
+  const handleRenameKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Enter") {
+      onConfirmRename();
+    } else if (e.key === "Escape") {
+      onCancelRename();
+    }
+  };
 
   if (node.is_dir) {
     // 检查子目录是否有 Git 状态
     const hasGitChanges = node.children.some(c => c.gitStatus);
     const childCount = node.children.length;
     return (
-      <div>
+      <div data-tree-node>
         <div
-          className={`flex items-center gap-1.5 px-2 py-0.5 cursor-pointer hover:bg-bg-tertiary rounded text-[13px] select-none ${hasGitChanges ? gitStatusColors.modified?.bg || "" : ""}`}
+          className={`flex items-center gap-1.5 px-2 py-0.5 cursor-pointer hover:bg-bg-tertiary rounded text-[13px] select-none ${hasGitChanges ? gitStatusColors.modified?.bg || "" : ""} ${isCut ? "opacity-50" : ""}`}
           style={{ paddingLeft: `${depth * 12 + 6}px` }}
-          onClick={() => onToggleExpand(node.path)}
+          onClick={() => {
+            onToggleExpand(node.path);
+            onSetFocusedPath(node.path);
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
+            e.stopPropagation();
             onContextMenu(e, node.path, true);
           }}
         >
@@ -328,8 +373,21 @@ function FileTreeNodeItem({
           ) : (
             <Folder size={14} className="shrink-0 text-[#dcb67a]" />
           )}
-          <span className="truncate text-text-primary font-medium">{node.name}</span>
-          {childCount > 0 && (
+          {isRenamingThis ? (
+            <input
+              ref={renameInputRef}
+              type="text"
+              value={renamingName}
+              onChange={(e) => onSetRenamingName(e.target.value)}
+              onKeyDown={handleRenameKeyDown}
+              onBlur={() => onCancelRename()}
+              className="flex-1 bg-bg-primary border border-accent rounded px-1 py-0 text-[12px] text-text-primary focus:outline-none min-w-0"
+              onClick={(e) => e.stopPropagation()}
+            />
+          ) : (
+            <span className="truncate text-text-primary font-medium">{node.name}</span>
+          )}
+          {childCount > 0 && !isRenamingThis && (
             <span className="ml-auto text-[11px] text-text-tertiary shrink-0">{childCount}</span>
           )}
         </div>
@@ -342,9 +400,19 @@ function FileTreeNodeItem({
                 depth={depth + 1}
                 selectedPath={selectedPath}
                 expandedPaths={expandedPaths}
+                clipboardPath={clipboardPath}
+                isClipboardCut={isClipboardCut}
+                isRenaming={isRenaming}
+                renamingPath={renamingPath}
+                renamingName={renamingName}
                 onSelectFile={onSelectFile}
+                onDoubleClickFile={onDoubleClickFile}
                 onToggleExpand={onToggleExpand}
                 onContextMenu={onContextMenu}
+                onSetFocusedPath={onSetFocusedPath}
+                onSetRenamingName={onSetRenamingName}
+                onConfirmRename={onConfirmRename}
+                onCancelRename={onCancelRename}
               />
             ))}
           </div>
@@ -360,13 +428,23 @@ function FileTreeNodeItem({
 
   return (
     <div
+      data-tree-node
       className={`flex items-center gap-1.5 px-2 py-0.5 cursor-pointer rounded text-[13px] select-none group ${
         isSelected ? "bg-accent/15 text-accent" : gitStyle?.bg || "hover:bg-bg-tertiary"
-      }`}
+      } ${isCut ? "opacity-50" : ""}`}
       style={{ paddingLeft: `${depth * 12 + 6}px` }}
-      onClick={() => onSelectFile(node.path)}
+      onClick={() => {
+        onSelectFile(node.path);
+        onSetFocusedPath(node.path);
+      }}
+      onDoubleClick={() => {
+        if (onDoubleClickFile && !node.is_dir) {
+          onDoubleClickFile(node.path);
+        }
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
+        e.stopPropagation();
         onContextMenu(e, node.path, false);
       }}
     >
@@ -374,13 +452,26 @@ function FileTreeNodeItem({
       <span className="shrink-0">
         <FileIcon size={14} />
       </span>
-      <span className={`truncate flex-1 ${gitStyle?.text || "text-text-primary"}`}>{node.name}</span>
-      {gitStyle && (
+      {isRenamingThis ? (
+        <input
+          ref={renameInputRef}
+          type="text"
+          value={renamingName}
+          onChange={(e) => onSetRenamingName(e.target.value)}
+          onKeyDown={handleRenameKeyDown}
+          onBlur={() => onCancelRename()}
+          className="flex-1 bg-bg-primary border border-accent rounded px-1 py-0 text-[12px] text-text-primary focus:outline-none min-w-0"
+          onClick={(e) => e.stopPropagation()}
+        />
+      ) : (
+        <span className={`truncate flex-1 ${gitStyle?.text || "text-text-primary"}`}>{node.name}</span>
+      )}
+      {gitStyle && !isRenamingThis && (
         <span className={`shrink-0 text-[10px] font-bold px-1 rounded ${gitStyle.bg} ${gitStyle.text}`}>
           {gitStyle.badge}
         </span>
       )}
-      {node.additions !== undefined && node.additions >= 0 && node.deletions !== undefined && node.deletions >= 0 && (node.additions > 0 || node.deletions > 0) && (
+      {node.additions !== undefined && node.additions >= 0 && node.deletions !== undefined && node.deletions >= 0 && (node.additions > 0 || node.deletions > 0) && !isRenamingThis && (
         <span className="shrink-0 text-[11px] text-text-tertiary">
           <span className="text-green-500">+{node.additions}</span>
           <span className="text-red-500 ml-0.5">-{node.deletions}</span>
@@ -395,6 +486,7 @@ export function FileTreeList({
   selectedPath,
   expandedPaths,
   onSelectFile,
+  onDoubleClickFile,
   onToggleExpand,
   projectPath,
 }: {
@@ -402,14 +494,32 @@ export function FileTreeList({
   selectedPath: string | null;
   expandedPaths: Set<string>;
   onSelectFile: (path: string) => void;
+  onDoubleClickFile?: (path: string) => void;
   onToggleExpand: (path: string) => void;
   projectPath?: string | null;
 }) {
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; filePath: string; isDir: boolean } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; filePath: string; isDir: boolean; isRootArea?: boolean } | null>(null);
+  const clipboard = useFileTreeStore((s) => s.clipboard);
+  const isRenaming = useFileTreeStore((s) => s.isRenaming);
+  const renamingPath = useFileTreeStore((s) => s.renamingPath);
+  const renamingName = useFileTreeStore((s) => s.renamingName);
+  const setFocusedPath = useFileTreeStore((s) => s.setFocusedPath);
+  const setRenamingName = useFileTreeStore((s) => s.setRenamingName);
+  const confirmRename = useFileTreeStore((s) => s.confirmRename);
+  const cancelRename = useFileTreeStore((s) => s.cancelRename);
 
   const handleContextMenu = useCallback((e: React.MouseEvent, filePath: string, isDir: boolean) => {
     setContextMenu({ x: e.clientX, y: e.clientY, filePath, isDir });
   }, []);
+
+  // 空白区域右键菜单
+  const handleContainerContextMenu = useCallback((e: React.MouseEvent) => {
+    // 如果点击目标是容器本身（空白区域），显示根目录上下文菜单
+    if (e.target === e.currentTarget || !(e.target as HTMLElement).closest("[data-tree-node]")) {
+      e.preventDefault();
+      setContextMenu({ x: e.clientX, y: e.clientY, filePath: projectPath || "", isDir: true, isRootArea: true });
+    }
+  }, [projectPath]);
 
   if (tree.length === 0) {
     return (
@@ -421,7 +531,7 @@ export function FileTreeList({
   }
 
   return (
-    <div className="overflow-y-auto overflow-x-hidden flex-1 py-0.5">
+    <div className="overflow-y-auto overflow-x-hidden flex-1 py-0.5" onContextMenu={handleContainerContextMenu}>
       {tree.map((node) => (
         <FileTreeNodeItem
           key={node.path}
@@ -429,9 +539,19 @@ export function FileTreeList({
           depth={0}
           selectedPath={selectedPath}
           expandedPaths={expandedPaths}
+          clipboardPath={clipboard?.path || null}
+          isClipboardCut={clipboard?.isCut || false}
+          isRenaming={isRenaming}
+          renamingPath={renamingPath}
+          renamingName={renamingName}
           onSelectFile={onSelectFile}
+          onDoubleClickFile={onDoubleClickFile}
           onToggleExpand={onToggleExpand}
           onContextMenu={handleContextMenu}
+          onSetFocusedPath={setFocusedPath}
+          onSetRenamingName={setRenamingName}
+          onConfirmRename={confirmRename}
+          onCancelRename={cancelRename}
         />
       ))}
 
@@ -442,6 +562,7 @@ export function FileTreeList({
           filePath={contextMenu.filePath}
           projectPath={projectPath || null}
           isDir={contextMenu.isDir}
+          isRootArea={contextMenu.isRootArea}
           onClose={() => setContextMenu(null)}
         />
       )}
