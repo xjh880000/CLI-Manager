@@ -93,7 +93,20 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       }));
     });
 
-    const newSessions = [...get().sessions, session];
+    // 把同项目的标签放在一起：找到同项目最后一个标签的位置，在它后面插入
+    const currentSessions = get().sessions;
+    let insertIndex = currentSessions.length;
+    if (projectId) {
+      // 从后往前找最后一个同项目的标签
+      for (let i = currentSessions.length - 1; i >= 0; i--) {
+        if (currentSessions[i].projectId === projectId) {
+          insertIndex = i + 1;
+          break;
+        }
+      }
+    }
+    const newSessions = [...currentSessions.slice(0, insertIndex), session, ...currentSessions.slice(insertIndex)];
+
     set({
       sessions: newSessions,
       activeSessionId: sessionId,
