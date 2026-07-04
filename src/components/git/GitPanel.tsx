@@ -8,6 +8,14 @@ import { GitDiffView } from "./GitDiffView";
 import { FileTreeList } from "../fileTree/FileTreeList";
 import { toast } from "sonner";
 import type { FileTreeNode } from "../../stores/fileTreeStore";
+import Markdown from "react-markdown";
+
+// 检查文件是否为 Markdown 文件
+function isMarkdownFile(filePath: string | null): boolean {
+  if (!filePath) return false;
+  const ext = filePath.split(/[/\\]/).pop()?.split(".").pop()?.toLowerCase();
+  return ext === "md" || ext === "markdown" || ext === "mdown" || ext === "mkd";
+}
 
 export function GitPanel() {
   const {
@@ -543,6 +551,10 @@ export function GitPanel() {
                         className="w-full h-full bg-bg-primary text-text-primary p-3 text-[12px] font-mono leading-relaxed resize-none focus:outline-none"
                         spellCheck={false}
                       />
+                    ) : isMarkdownFile(selectedPath) ? (
+                      <div className="p-3 markdown-preview prose prose-sm prose-invert max-w-none">
+                        <Markdown>{selectedFileContent || ""}</Markdown>
+                      </div>
                     ) : (
                       <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
                         {selectedFileContent || ""}
