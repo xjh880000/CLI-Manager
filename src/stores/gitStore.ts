@@ -18,7 +18,7 @@ interface GitStore {
   closePanel: () => void;
   togglePanel: () => void;
   setWidth: (width: number) => void;
-  loadStatus: (projectPath: string) => Promise<void>;
+  loadStatus: (projectPath: string, silent?: boolean) => Promise<void>;
   loadDiff: (projectPath: string, filePath: string) => Promise<void>;
   clearSelection: () => void;
   clear: () => void;
@@ -95,9 +95,10 @@ export const useGitStore = create<GitStore>((set) => ({
   togglePanel: () => set((s) => ({ isOpen: !s.isOpen })),
   setWidth: (width) => set({ width: Math.max(240, Math.min(1400, width)) }),
 
-  loadStatus: async (projectPath: string) => {
+  loadStatus: async (projectPath: string, silent?: boolean) => {
     const seq = ++_gitRequestSeq;
-    set({ loading: true, currentProjectPath: projectPath });
+    if (!silent) set({ loading: true });
+    set({ currentProjectPath: projectPath });
     try {
       console.log("[GitStore] loadStatus calling backend:", projectPath);
       const payload = await invoke<GitStatusPayload>("git_status", { projectPath });
@@ -183,7 +184,7 @@ export const useGitStore = create<GitStore>((set) => ({
     refreshTimer = setInterval(() => {
       const projectPath = useGitStore.getState().currentProjectPath;
       if (projectPath && useGitStore.getState().isOpen) {
-        useGitStore.getState().loadStatus(projectPath);
+        useGitStore.getState().loadStatus(projectPath, true); // silent: 不触发 loading 动画
         // 同时刷新文件树
         useFileTreeStore.getState().loadTree(projectPath);
       }
