@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { Copy, Clipboard, Trash2, Pencil, Check, X, FilePlus, FolderPlus, Scissors, ClipboardPaste } from "lucide-react";
+import { Copy, Clipboard, Trash2, Pencil, Check, X, FilePlus, FolderPlus, Scissors, ClipboardPaste, FolderOpen } from "lucide-react";
 import { toast } from "sonner";
 import { useFileTreeStore } from "../../stores/fileTreeStore";
+import { openInExplorer } from "../../lib/externalTerminal";
 
 interface FileContextMenuProps {
   x: number;
@@ -70,6 +71,13 @@ export function FileContextMenu({ x, y, filePath, projectPath, isDir, isRootArea
     const fileName = filePath.split(/[/\\]/).pop() || filePath;
     navigator.clipboard.writeText(fileName);
     toast.success("已复制文件名");
+    onClose();
+  };
+
+  const handleOpenInExplorer = () => {
+    // 如果是文件，打开文件所在的父目录；如果是文件夹，直接打开该文件夹
+    const targetPath = isDir ? filePath : filePath.replace(/[/\\][^/\\]+$/, "");
+    openInExplorer(targetPath);
     onClose();
   };
 
@@ -248,6 +256,8 @@ export function FileContextMenu({ x, y, filePath, projectPath, isDir, isRootArea
           <MenuItem icon={<Copy size={13} />} label="复制路径" onClick={handleCopyPath} />
           <MenuItem icon={<Clipboard size={13} />} label="复制相对路径" onClick={handleCopyRelativePath} />
           <MenuItem icon={<Copy size={13} />} label="复制文件名" onClick={handleCopyFileName} />
+          <div className="border-t border-border my-1" />
+          <MenuItem icon={<FolderOpen size={13} />} label="打开所在路径" onClick={handleOpenInExplorer} />
           <div className="border-t border-border my-1" />
           <MenuItem icon={<Pencil size={13} />} label="重命名 (F2)" onClick={handleStartRename} />
           <MenuItem icon={<Trash2 size={13} />} label="删除" onClick={handleDelete} danger />

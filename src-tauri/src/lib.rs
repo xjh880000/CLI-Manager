@@ -200,6 +200,7 @@ pub fn run() {
             commands::sync::sync_download,
             commands::version::get_app_version,
             commands::git::git_status,
+            commands::git::git_init,
             commands::git::git_diff,
             commands::file_tree::list_project_files,
             commands::file_tree::read_file_content,

@@ -25,6 +25,7 @@ interface GitStore {
   syncProject: (projectPath: string | undefined) => void;
   startAutoRefresh: () => void;
   stopAutoRefresh: () => void;
+  initGit: (projectPath: string) => Promise<boolean>;
 }
 
 const AUTO_REFRESH_INTERVAL = 5000; // 5秒自动刷新
@@ -157,6 +158,8 @@ export const useGitStore = create<GitStore>((set) => ({
     if (!projectPath) {
       // tab has no project → clear everything
       console.log("[GitStore] syncProject: no project path, clearing");
+      // 同时清除文件树选中状态，避免旧文件预览残留
+      useFileTreeStore.getState().clearSelection();
       set({
         branch: null,
         files: [],
@@ -169,6 +172,8 @@ export const useGitStore = create<GitStore>((set) => ({
     }
     // project changed → clear old data, then load new
     console.log("[GitStore] syncProject: path changed, loading status for:", projectPath);
+    // 清除旧项目的文件树选中状态（文件预览等）
+    useFileTreeStore.getState().clearSelection();
     set({
       branch: null,
       files: [],
@@ -195,6 +200,19 @@ export const useGitStore = create<GitStore>((set) => ({
     if (refreshTimer) {
       clearInterval(refreshTimer);
       refreshTimer = null;
+    }
+  },
+
+  initGit: async (projectPath: string) => {
+    try {
+      await invoke("git_init", { projectPath });
+      // 初始化成功后刷新状态
+      await useGitStore.getState().loadStatus(projectPath);
+      await useFileTreeStore.getState().loadTree(projectPath);
+      return true;
+    } catch (err) {
+      console.error("git_init failed:", err);
+      return false;
     }
   },
 }));

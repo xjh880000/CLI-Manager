@@ -91,6 +91,15 @@ export function useKeyboardShortcuts() {
         return;
       }
 
+
+      if (combo === shortcuts.newTerminal) {
+        if (viewMode === "compact") return;
+        e.preventDefault();
+        // 始终创建通用 Terminal，createSession 会自动与同类型标签分组
+        createSession(undefined, undefined, "Terminal");
+        return;
+      }
+
       // Skip global shortcuts while user is typing/editing (including xterm textarea).
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName;
@@ -166,13 +175,6 @@ export function useKeyboardShortcuts() {
             }
           });
         }
-        return;
-      }
-
-      if (combo === shortcuts.newTerminal) {
-        if (viewMode === "compact") return;
-        e.preventDefault();
-        createSession(undefined, undefined, "Terminal");
         return;
       }
     };

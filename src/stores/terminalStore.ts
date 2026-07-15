@@ -104,6 +104,14 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
           break;
         }
       }
+    } else {
+      // 不带项目ID的通用 Terminal 也自动分组在一起
+      for (let i = currentSessions.length - 1; i >= 0; i--) {
+        if (!currentSessions[i].projectId) {
+          insertIndex = i + 1;
+          break;
+        }
+      }
     }
     const newSessions = [...currentSessions.slice(0, insertIndex), session, ...currentSessions.slice(insertIndex)];
 
@@ -448,8 +456,33 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       loaded: true,
     });
 
+    // 按 projectId 重组：同项目标签归组，无 projectId 的通用 Terminal 归组到底部
+    const grouped: TerminalSession[] = [];
+    const groupMap = new Map<string | undefined, TerminalSession[]>();
+    for (const s of restoredSessions) {
+      const key = s.projectId ?? '__generic__';
+      if (!groupMap.has(key)) groupMap.set(key, []);
+      groupMap.get(key)!.push(s);
+    }
+    // 有 projectId 的组按出现顺序排列
+    for (const s of restoredSessions) {
+      const key = s.projectId ?? '__generic__';
+      if (key !== '__generic__' && groupMap.has(key)) {
+        grouped.push(...groupMap.get(key)!);
+        groupMap.delete(key);
+      }
+    }
+    // 最后放通用 Terminal
+    const genericGroup = groupMap.get('__generic__');
+    if (genericGroup) grouped.push(...genericGroup);
+
+    // 更新为重组后的顺序（newActiveId 保持不变，指向同一 session）
+    set({ sessions: grouped });
+    restoredSessions.length = 0;
+    restoredSessions.push(...grouped);
+
     // 更新 sessionStore 的持久化数据（使用新 ID）
-    const updatedPersistedSessions = restoredSessions.map((s) => ({
+    const updatedPersistedSessions = grouped.map((s) => ({
       ...s,
       id: s.id, // 已经是新 ID
     }));

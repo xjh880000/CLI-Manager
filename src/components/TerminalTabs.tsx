@@ -138,6 +138,7 @@ export function TerminalTabs() {
       await openWindowsTerminal([{ title: "Terminal" }]);
       return;
     }
+    // 始终创建通用 Terminal（无 projectId），createSession 会自动与同类型标签分组
     await createSession(undefined, undefined, "Terminal");
   };
 

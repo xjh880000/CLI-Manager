@@ -542,11 +542,28 @@ export function GitPanel() {
       )}
 
       {!isGitRepo ? (
-        <div className="flex flex-col items-center justify-center flex-1 px-4 text-center">
-          <GitCompareArrows size={32} className="text-text-tertiary opacity-30 mb-3" />
-          <p className="text-[12px] text-text-tertiary leading-relaxed">
-            This project is not a Git repository
-          </p>
+        <div className="flex flex-col items-center justify-center flex-1 px-4 text-center gap-3">
+          <GitCompareArrows size={32} className="text-text-tertiary opacity-30" />
+          <div>
+            <p className="text-[12px] text-text-tertiary leading-relaxed mb-1">
+              该项目尚未初始化 Git 仓库
+            </p>
+            <p className="text-[11px] text-text-tertiary/60">
+              初始化后可跟踪文件变更、查看差异
+            </p>
+          </div>
+          <button
+            onClick={async () => {
+              if (!currentProjectPath) return;
+              const ok = await useGitStore.getState().initGit(currentProjectPath);
+              if (ok) toast.success("Git 仓库已初始化");
+              else toast.error("Git 初始化失败");
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-accent/15 text-accent hover:bg-accent/25 active:bg-accent/35 transition-colors"
+          >
+            <GitBranch size={14} />
+            <span>初始化 Git 仓库</span>
+          </button>
         </div>
       ) : (
         <div ref={contentRef} className="flex flex-1 min-h-0 overflow-hidden">

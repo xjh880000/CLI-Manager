@@ -162,6 +162,30 @@ pub async fn git_status(project_path: String) -> Result<GitStatusPayload, String
 }
 
 #[tauri::command]
+pub async fn git_init(project_path: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let mut cmd = Command::new("git");
+        cmd.args(["init"]).current_dir(&project_path);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let output = cmd.output()
+            .map_err(|e| format!("Failed to execute git init: {}", e))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("git init failed: {}", stderr));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+}
+
+#[tauri::command]
 pub async fn git_diff(project_path: String, file_path: String) -> Result<GitDiffPayload, String> {
     tokio::task::spawn_blocking(move || {
         let diff = run_git(&project_path, &["diff", "--", &file_path])?;
