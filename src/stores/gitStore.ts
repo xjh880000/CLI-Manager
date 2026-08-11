@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import type { GitFileChange, GitStatusPayload, GitDiffPayload, FileTreeNode } from "../lib/types";
+import type { GitFileChange, GitStatusPayload, GitDiffPayload, GitFileLogPayload, GitFileLogEntry, FileTreeNode } from "../lib/types";
 import { useFileTreeStore } from "./fileTreeStore";
 
 interface GitStore {
@@ -14,12 +14,17 @@ interface GitStore {
   loading: boolean;
   diffLoading: boolean;
   currentProjectPath: string | null;
+  // Timeline state
+  timelineFile: string | null;
+  timeline: GitFileLogEntry[];
+  timelineLoading: boolean;
   openPanel: () => void;
   closePanel: () => void;
   togglePanel: () => void;
   setWidth: (width: number) => void;
   loadStatus: (projectPath: string, silent?: boolean) => Promise<void>;
   loadDiff: (projectPath: string, filePath: string) => Promise<void>;
+  loadFileTimeline: (projectPath: string, filePath?: string, silent?: boolean) => Promise<void>;
   clearSelection: () => void;
   clear: () => void;
   syncProject: (projectPath: string | undefined) => void;
@@ -31,6 +36,7 @@ interface GitStore {
 const AUTO_REFRESH_INTERVAL = 5000; // 5秒自动刷新
 let refreshTimer: ReturnType<typeof setInterval> | null = null;
 let _gitRequestSeq = 0; // 用于废弃过期请求的响应
+let _timelineRequestSeq = 0;
 
 function buildFileTree(files: GitFileChange[]): FileTreeNode[] {
   const root: FileTreeNode[] = [];
@@ -90,6 +96,9 @@ export const useGitStore = create<GitStore>((set) => ({
   loading: false,
   diffLoading: false,
   currentProjectPath: null,
+  timelineFile: null,
+  timeline: [],
+  timelineLoading: false,
 
   openPanel: () => set({ isOpen: true }),
   closePanel: () => set({ isOpen: false, selectedFile: null, diff: null }),
@@ -136,6 +145,28 @@ export const useGitStore = create<GitStore>((set) => ({
     }
   },
 
+  loadFileTimeline: async (projectPath: string, filePath?: string, silent?: boolean) => {
+    const seq = ++_timelineRequestSeq;
+    // 静默刷新时保留现有内容，避免自动刷新闪烁；非静默加载才清空并显示加载态
+    if (!silent) {
+      set({ timelineLoading: true, timelineFile: filePath ?? null, timeline: [] });
+    }
+    try {
+      const payload = await invoke<GitFileLogPayload>("git_file_log", {
+        projectPath,
+        filePath: filePath ?? null,
+        maxCount: 50,
+      });
+      if (seq !== _timelineRequestSeq) return; // 过期响应丢弃
+      set({ timeline: payload.entries, timelineLoading: false });
+    } catch (err) {
+      if (seq !== _timelineRequestSeq) return;
+      console.error("git_file_log failed:", err);
+      set({ timelineLoading: false, timeline: [] });
+    }
+  },
+
+  // 清除 diff/文件选中。时间线是项目级的，不随单个文件点击被清空
   clearSelection: () => set({ selectedFile: null, diff: null }),
 
   clear: () =>
@@ -146,6 +177,8 @@ export const useGitStore = create<GitStore>((set) => ({
       selectedFile: null,
       diff: null,
       currentProjectPath: null,
+      timelineFile: null,
+      timeline: [],
     }),
 
   syncProject: (projectPath) => {
@@ -167,6 +200,8 @@ export const useGitStore = create<GitStore>((set) => ({
         selectedFile: null,
         diff: null,
         currentProjectPath: null,
+        timelineFile: null,
+        timeline: [],
       });
       return;
     }
@@ -180,6 +215,8 @@ export const useGitStore = create<GitStore>((set) => ({
       isGitRepo: true,
       selectedFile: null,
       diff: null,
+      timelineFile: null,
+      timeline: [],
     });
     useGitStore.getState().loadStatus(projectPath);
   },
@@ -192,6 +229,8 @@ export const useGitStore = create<GitStore>((set) => ({
         useGitStore.getState().loadStatus(projectPath, true); // silent: 不触发 loading 动画
         // 同时刷新文件树
         useFileTreeStore.getState().loadTree(projectPath);
+        // 静默刷新项目时间线，保证 push/commit 后实时同步
+        useGitStore.getState().loadFileTimeline(projectPath, undefined, true);
       }
     }, AUTO_REFRESH_INTERVAL);
   },

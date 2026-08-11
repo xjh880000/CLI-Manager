@@ -391,6 +391,166 @@ pub async fn get_clipboard_files() -> Result<Vec<String>, String> {
     .map_err(|e| format!("Task failed: {}", e))?
 }
 
+use rusqlite::Connection;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SqliteTableInfo {
+    pub name: String,
+    pub columns: Vec<SqliteColumnInfo>,
+    pub rows: Vec<Vec<serde_json::Value>>,
+    pub row_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SqliteColumnInfo {
+    pub name: String,
+    pub col_type: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SqliteDbPayload {
+    pub file_path: String,
+    pub tables: Vec<SqliteTableInfo>,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub async fn read_sqlite_db(file_path: String) -> Result<SqliteDbPayload, String> {
+    tokio::task::spawn_blocking(move || {
+        let path = std::path::Path::new(&file_path);
+        if !path.exists() {
+            return Ok(SqliteDbPayload {
+                file_path,
+                tables: Vec::new(),
+                error: Some("文件不存在".to_string()),
+            });
+        }
+
+        let conn = match Connection::open(&file_path) {
+            Ok(c) => c,
+            Err(e) => {
+                return Ok(SqliteDbPayload {
+                    file_path,
+                    tables: Vec::new(),
+                    error: Some(format!("无法打开数据库: {}", e)),
+                });
+            }
+        };
+
+        // 获取所有表名（排除 sqlite_ 系统表）
+        let mut stmt = match conn.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name") {
+            Ok(s) => s,
+            Err(e) => {
+                return Ok(SqliteDbPayload {
+                    file_path,
+                    tables: Vec::new(),
+                    error: Some(format!("读取表结构失败: {}", e)),
+                });
+            }
+        };
+
+        let table_names: Vec<String> = match stmt.query_map([], |row| row.get(0)) {
+            Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
+            Err(_) => Vec::new(),
+        };
+
+        if table_names.is_empty() {
+            return Ok(SqliteDbPayload {
+                file_path,
+                tables: Vec::new(),
+                error: Some("数据库中未找到用户表".to_string()),
+            });
+        }
+
+        let mut tables = Vec::new();
+
+        for name in &table_names {
+            // 获取列信息
+            let pragma_sql = format!("PRAGMA table_info(\"{}\")", name);
+            let columns = match conn.prepare(&pragma_sql) {
+                Ok(mut stmt) => {
+                    match stmt.query_map([], |row| {
+                        Ok(SqliteColumnInfo {
+                            name: row.get(1)?,
+                            col_type: row.get::<_, String>(2).unwrap_or_default(),
+                        })
+                    }) {
+                        Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
+                        Err(_) => Vec::new(),
+                    }
+                }
+                Err(_) => Vec::new(),
+            };
+
+            if columns.is_empty() {
+                tables.push(SqliteTableInfo {
+                    name: name.clone(),
+                    columns: Vec::new(),
+                    rows: Vec::new(),
+                    row_count: 0,
+                });
+                continue;
+            }
+
+            // 获取行数
+            let count_sql = format!("SELECT COUNT(*) FROM \"{}\"", name);
+            let row_count = conn.prepare(&count_sql)
+                .and_then(|mut stmt| stmt.query_row([], |row| row.get::<_, i64>(0)))
+                .unwrap_or(0) as usize;
+
+            // 获取前 100 行数据
+            let data_sql = format!("SELECT * FROM \"{}\" LIMIT 100", name);
+            let rows = match conn.prepare(&data_sql) {
+                Ok(mut stmt) => {
+                    match stmt.query_map([], |row| {
+                        let mut values = Vec::new();
+                        for i in 0..columns.len() {
+                            let val = match row.get_ref(i) {
+                                Ok(rusqlite::types::ValueRef::Null) => serde_json::Value::Null,
+                                Ok(rusqlite::types::ValueRef::Integer(n)) => serde_json::Value::Number(n.into()),
+                                Ok(rusqlite::types::ValueRef::Real(f)) => {
+                                    if let Some(n) = serde_json::Number::from_f64(f) {
+                                        serde_json::Value::Number(n)
+                                    } else {
+                                        serde_json::Value::String(f.to_string())
+                                    }
+                                }
+                                Ok(rusqlite::types::ValueRef::Text(t)) => {
+                                    let s = String::from_utf8_lossy(t).to_string();
+                                    serde_json::Value::String(s)
+                                }
+                                Ok(rusqlite::types::ValueRef::Blob(_)) => serde_json::Value::String("[BLOB]".to_string()),
+                                Err(_) => serde_json::Value::Null,
+                            };
+                            values.push(val);
+                        }
+                        Ok(values)
+                    }) {
+                        Ok(rows) => rows.filter_map(|r| r.ok()).collect(),
+                        Err(_) => Vec::new(),
+                    }
+                }
+                Err(_) => Vec::new(),
+            };
+
+            tables.push(SqliteTableInfo {
+                name: name.clone(),
+                columns,
+                rows,
+                row_count,
+            });
+        }
+
+        Ok(SqliteDbPayload {
+            file_path,
+            tables,
+            error: None,
+        })
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+}
+
 fn base64_encode(bytes: &[u8]) -> String {
     const CHARS: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut result = Vec::with_capacity((bytes.len() + 2) / 3 * 4);

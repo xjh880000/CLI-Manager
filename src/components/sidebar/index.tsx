@@ -54,6 +54,7 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
     reorderItems,
   } = useProjectStore();
   const createSession = useTerminalStore((s) => s.createSession);
+  const createPanelSession = useTerminalStore((s) => s.createPanelSession);
   const sessions = useTerminalStore((s) => s.sessions);
   const sessionStatuses = useTerminalStore((s) => s.sessionStatuses);
   const externalTerminalMode = useSettingsStore((s) => s.externalTerminalMode);
@@ -395,6 +396,14 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
     const cmd = project.startup_cmd || project.cli_tool || undefined;
     const shell = project.shell && project.shell !== "powershell" ? project.shell : undefined;
     await createSession(project.id, project.path, title, cmd, envVars, shell);
+    // 底部面板：已有同项目终端则切换，没有则创建
+    const terminalStore = useTerminalStore.getState();
+    const existing = terminalStore.panelSessions.find((s) => s.projectId === project.id);
+    if (existing) {
+      terminalStore.setPanelActiveSession(existing.id);
+    } else {
+      createPanelSession(project.id, project.path, title, cmd, envVars, shell);
+    }
   };
 
   const openProjects = async (items: Project[]) => {

@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { invoke } from "@tauri-apps/api/core";
-import type { GitFileChange, GitFileStatus } from "../lib/types";
+import type { GitFileChange, GitFileStatus, SqliteTableInfo, SqliteDbPayload } from "../lib/types";
 import { useGitStore } from "./gitStore";
 import { useSettingsStore } from "./settingsStore";
 
@@ -38,6 +38,10 @@ interface FileTreeState {
   selectedFileSize: number | null;
   selectedMimeType: string | null;
   contentLoading: boolean;
+  // SQLite 数据
+  sqliteTables: SqliteTableInfo[];
+  sqliteLoading: boolean;
+  sqliteError: string | null;
   currentProjectPath: string | null;
   isEditing: boolean;
   editContent: string;
@@ -57,8 +61,11 @@ interface FileTreeState {
   toggleExpand: (path: string) => void;
   expandAll: () => void;
   collapseAll: () => void;
-  selectFile: (path: string) => Promise<void>;
+  selectFile: (path: string, silent?: boolean) => Promise<void>;
   clearSelection: () => void;
+  isSqliteFile: (path: string) => boolean;
+  startContentAutoRefresh: () => void;
+  stopContentAutoRefresh: () => void;
   clear: () => void;
   syncProject: (projectPath: string | undefined) => void;
   mergeGitStatus: (gitFiles: GitFileChange[]) => void;
@@ -129,6 +136,10 @@ function mergeGitStatusToNode(node: FileTreeNode, gitFiles: GitFileChange[], roo
 
 let _treeRequestSeq = 0;
 
+// 当前打开文件内容的自动刷新（外部 AI / 其他软件修改后实时同步到预览）
+let contentRefreshTimer: ReturnType<typeof setInterval> | null = null;
+const CONTENT_REFRESH_INTERVAL = 3000;
+
 export const useFileTreeStore = create<FileTreeState>((set, get) => ({
   tree: [],
   rootName: "",
@@ -140,6 +151,9 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
   selectedFileSize: null,
   selectedMimeType: null,
   contentLoading: false,
+  sqliteTables: [],
+  sqliteLoading: false,
+  sqliteError: null,
   currentProjectPath: null,
   isEditing: false,
   editContent: "",
@@ -213,25 +227,85 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     useSettingsStore.getState().update("gitPanelExpandedPaths", []);
   },
 
-  selectFile: async (path: string) => {
-    set({ selectedPath: path, contentLoading: true, selectedFileContent: null, selectedMimeType: null });
+  isSqliteFile: (path: string) => {
+    const ext = path.split(/[/\\]/).pop()?.split(".").pop()?.toLowerCase();
+    return ext === "db" || ext === "sqlite" || ext === "sqlite3";
+  },
+
+  selectFile: async (path: string, silent?: boolean) => {
+    if (silent) {
+      // 静默刷新：不清空旧内容、不闪加载态；仅当内容变化时才更新
+      set({ contentLoading: false });
+    } else {
+      set({ selectedPath: path, contentLoading: true, selectedFileContent: null, selectedMimeType: null, sqliteTables: [], sqliteError: null });
+    }
+
+    // SQLite 文件特殊处理（静默刷新不处理 sqlite，由 isSqliteFile 调用方守卫）
+    if (get().isSqliteFile(path)) {
+      set({ sqliteLoading: true });
+      try {
+        const payload = await invoke<SqliteDbPayload>("read_sqlite_db", { filePath: path });
+        if (payload.error) {
+          set({ sqliteError: payload.error, sqliteTables: [], sqliteLoading: false, contentLoading: false });
+        } else {
+          set({ sqliteTables: payload.tables, sqliteError: null, sqliteLoading: false, contentLoading: false });
+        }
+      } catch (err) {
+        console.error("read_sqlite_db failed:", err);
+        set({ sqliteLoading: false, sqliteError: String(err), contentLoading: false });
+      }
+      return;
+    }
+
     try {
       const payload = await invoke<FileContentPayload>("read_file_content", { filePath: path });
-      set({
-        selectedFileContent: payload.content,
-        selectedFileSize: payload.size,
-        selectedMimeType: payload.mime_type,
-        contentLoading: false,
-      });
+      if (silent) {
+        // 静默模式：内容没有变化就不更新 state，避免无谓重渲染
+        if (get().selectedFileContent !== payload.content) {
+          set({
+            selectedFileContent: payload.content,
+            selectedFileSize: payload.size,
+            selectedMimeType: payload.mime_type,
+            contentLoading: false,
+          });
+        }
+      } else {
+        set({
+          selectedFileContent: payload.content,
+          selectedFileSize: payload.size,
+          selectedMimeType: payload.mime_type,
+          contentLoading: false,
+        });
+      }
     } catch (err) {
       console.error("read_file_content failed:", err);
-      set({ contentLoading: false, selectedFileContent: null, selectedMimeType: null });
+      if (!silent) set({ contentLoading: false, selectedFileContent: null, selectedMimeType: null });
     }
   },
 
-  clearSelection: () => set({ selectedPath: null, selectedFileContent: null, selectedFileSize: null, selectedMimeType: null, contentLoading: false, isEditing: false, editContent: "" }),
+  clearSelection: () => set({ selectedPath: null, selectedFileContent: null, selectedFileSize: null, selectedMimeType: null, contentLoading: false, isEditing: false, editContent: "", sqliteTables: [], sqliteError: null, sqliteLoading: false }),
 
-  clear: () => set({ tree: [], rootName: "", selectedPath: null, expandedPaths: new Set(), currentProjectPath: null, selectedFileContent: null, selectedMimeType: null, isEditing: false, editContent: "" }),
+  startContentAutoRefresh: () => {
+    if (contentRefreshTimer) return;
+    contentRefreshTimer = setInterval(() => {
+      const st = useFileTreeStore.getState();
+      if (!st.selectedPath) return;
+      // 编辑中 / 图片 / sqlite 不刷新：避免覆盖正在编辑的内容、误刷新二进制
+      if (st.isEditing) return;
+      if (st.selectedMimeType) return;
+      if (st.isSqliteFile(st.selectedPath)) return;
+      void st.selectFile(st.selectedPath, true);
+    }, CONTENT_REFRESH_INTERVAL);
+  },
+
+  stopContentAutoRefresh: () => {
+    if (contentRefreshTimer) {
+      clearInterval(contentRefreshTimer);
+      contentRefreshTimer = null;
+    }
+  },
+
+  clear: () => set({ tree: [], rootName: "", selectedPath: null, expandedPaths: new Set(), currentProjectPath: null, selectedFileContent: null, selectedMimeType: null, isEditing: false, editContent: "", sqliteTables: [], sqliteError: null, sqliteLoading: false }),
 
   syncProject: (projectPath) => {
     if (!projectPath) {

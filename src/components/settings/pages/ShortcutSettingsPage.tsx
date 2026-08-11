@@ -7,19 +7,23 @@ import {
 import { eventToCombo } from "../../../hooks/useKeyboardShortcuts";
 
 const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
-  newTerminal: "新建终端",
+  newTerminal: "切换终端（VS Code 风格）",
   closeTerminal: "关闭终端",
   nextTab: "下一个标签",
   prevTab: "上一个标签",
   commandPalette: "命令面板",
+  splitTerminal: "分屏终端",
+  newProjectTerminal: "当前项目新建终端",
 };
 
 const DEFAULT_SHORTCUTS: KeyboardShortcutMap = {
-  newTerminal: "Ctrl+Shift+T",
+  newTerminal: "Ctrl+Shift+`",
   closeTerminal: "Ctrl+W",
   nextTab: "Ctrl+Tab",
   prevTab: "Ctrl+Shift+Tab",
   commandPalette: "Ctrl+P",
+  splitTerminal: "Ctrl+Shift+5",
+  newProjectTerminal: "Ctrl+Shift+N",
 };
 
 interface ShortcutSettingsPageProps {

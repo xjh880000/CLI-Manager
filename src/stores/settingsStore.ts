@@ -11,7 +11,8 @@ export type SidebarDensity = "compact" | "comfortable";
 export type ViewMode = "standard" | "compact";
 export type ExternalTerminalMode = "internal" | "external" | "vscode" | "explorer";
 export type GitPanelSide = "right" | "left";
-export type ShortcutAction = "newTerminal" | "closeTerminal" | "nextTab" | "prevTab" | "commandPalette";
+export type GitPanelActiveTab = "changes" | "allFiles" | "timeline";
+export type ShortcutAction = "newTerminal" | "closeTerminal" | "nextTab" | "prevTab" | "commandPalette" | "splitTerminal" | "newProjectTerminal";
 export type KeyboardShortcutMap = Record<ShortcutAction, string>;
 
 interface Settings {
@@ -26,7 +27,7 @@ interface Settings {
   gitPanelWidth: number;
   gitPanelLeftRatio: number;
   gitPanelSide: GitPanelSide;
-  gitPanelActiveTab: "changes" | "allFiles";
+  gitPanelActiveTab: GitPanelActiveTab;
   gitPanelExpandedPaths: string[];
   externalTerminalMode: ExternalTerminalMode;
   debugMode: boolean;
@@ -67,11 +68,13 @@ const DEFAULTS: Settings = {
   sidebarDensity: "comfortable",
   viewMode: "standard",
   keyboardShortcuts: {
-    newTerminal: "Ctrl+Shift+T",
+    newTerminal: "Ctrl+Shift+`",
     closeTerminal: "Ctrl+W",
     nextTab: "Ctrl+Tab",
     prevTab: "Ctrl+Shift+Tab",
     commandPalette: "Ctrl+P",
+    splitTerminal: "Ctrl+Shift+5",
+    newProjectTerminal: "Ctrl+Shift+N",
   },
 };
 

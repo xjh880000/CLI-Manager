@@ -14,6 +14,9 @@ export interface SplitState {
   direction: "horizontal" | "vertical";
   secondSessionId: string;
   ratio: number;
+  /** 额外的堆叠终端（按顺序往下排列），第0个是原有的 secondSessionId */
+  stackIds?: string[];
+  stackRatios?: number[];
 }
 
 interface PtyStatusPayload {
@@ -32,14 +35,48 @@ interface TerminalStore {
   closeSession: (id: string) => Promise<void>;
   setActive: (id: string) => void;
   reorderSessions: (fromId: string, toId: string) => void;
-  splitTerminal: (sessionId: string, direction: "horizontal" | "vertical", cwd?: string, shell?: string) => Promise<void>;
+  splitTerminal: (sessionId: string, direction: "horizontal" | "vertical", cwd?: string, shell?: string, ratio?: number) => Promise<void>;
   unsplitTerminal: (sessionId: string) => Promise<void>;
   setSplitRatio: (sessionId: string, ratio: number) => void;
+  pushStackTerminal: (sessionId: string, cwd?: string, shell?: string) => Promise<string | null>;
   restoreSessions: (projectMap: Map<string, Project>, projectHealth: Record<string, boolean>) => Promise<Record<string, string>>;
+  // 底部面板终端
+  panelSessions: TerminalSession[];
+  panelActiveSessionId: string | null;
+  createPanelSession: (projectId?: string, cwd?: string, title?: string, startupCmd?: string, envVars?: Record<string, string>, shell?: string) => Promise<string>;
+  closePanelSession: (id: string) => Promise<void>;
+  setPanelActiveSession: (id: string) => void;
+  restorePanelSessions: () => Promise<void>;
 }
 
 // 防止 StrictMode 双重调用
 let restoreInProgress = false;
+
+// 底部面板持久化
+const PANEL_STORAGE_KEY = "bottom-panel-sessions";
+function savePanelSessions(sessions: TerminalSession[], activeId: string | null) {
+  const data = sessions.map((s) => ({
+    projectId: s.projectId,
+    cwd: s.cwd,
+    title: s.title,
+    shell: s.shell,
+    envVars: s.envVars,
+    startupCmd: s.startupCmd,
+  }));
+  localStorage.setItem(PANEL_STORAGE_KEY, JSON.stringify({ sessions: data, activeId }));
+}
+function loadPanelSessionsData(): { sessions: Array<{ projectId?: string; cwd?: string; title?: string; shell?: string; envVars?: Record<string, string>; startupCmd?: string }>; activeId?: string } {
+  try {
+    const raw = localStorage.getItem(PANEL_STORAGE_KEY);
+    if (!raw) return { sessions: [] };
+    const parsed = JSON.parse(raw);
+    // 兼容旧格式（纯数组）
+    if (Array.isArray(parsed)) return { sessions: parsed };
+    return parsed;
+  } catch {
+    return { sessions: [] };
+  }
+}
 
 export const useTerminalStore = create<TerminalStore>((set, get) => ({
   sessions: [],
@@ -48,6 +85,9 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
   statusListeners: {},
   splits: {},
   loaded: false,
+  // 底部面板终端
+  panelSessions: [],
+  panelActiveSessionId: null,
 
   createSession: async (projectId, cwd, title, startupCmd, envVars, shell) => {
     const normalizedInputShell = normalizeShellKey(shell);
@@ -140,6 +180,13 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
   closeSession: async (id) => {
     const split = get().splits[id];
+    const stackIds = split?.stackIds ?? [];
+
+    // 关闭堆叠的额外终端（从下往上关）
+    for (const sid of stackIds) {
+      get().statusListeners[sid]?.();
+      await invoke("pty_close", { sessionId: sid }).catch(() => {});
+    }
 
     if (split) {
       get().statusListeners[split.secondSessionId]?.();
@@ -160,6 +207,10 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     if (split) {
       delete newStatuses[split.secondSessionId];
       delete newListeners[split.secondSessionId];
+      for (const sid of stackIds) {
+        delete newStatuses[sid];
+        delete newListeners[sid];
+      }
     }
 
     const newActiveId =
@@ -202,7 +253,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     useSessionStore.getState().saveSessions(list).catch(() => {});
   },
 
-  splitTerminal: async (sessionId, direction, cwd, shell) => {
+  splitTerminal: async (sessionId, direction, cwd, shell, ratio = 0.5) => {
     if (get().splits[sessionId]) return;
 
     const normalizedInputShell = normalizeShellKey(shell);
@@ -238,7 +289,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     set((state) => ({
       splits: {
         ...state.splits,
-        [sessionId]: { direction, secondSessionId, ratio: 0.5 },
+        [sessionId]: { direction, secondSessionId, ratio },
       },
       sessionStatuses: { ...state.sessionStatuses, [secondSessionId]: "running" },
       statusListeners: { ...state.statusListeners, [secondSessionId]: unlisten },
@@ -255,7 +306,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
           direction,
           secondSessionCwd: cwd,
           secondSessionShell: resolvedShell,
-          ratio: 0.5,
+          ratio,
         },
       ];
       await useSessionStore.getState().saveSplits(newPersistedSplits);
@@ -306,6 +357,49 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       );
       useSessionStore.getState().saveSplits(newPersistedSplits).catch(() => {});
     }
+  },
+
+  pushStackTerminal: async (sessionId, cwd, shell) => {
+    const split = get().splits[sessionId];
+    if (!split) return null;
+
+    const normalizedInputShell = normalizeShellKey(shell);
+    const normalizedDefaultShell = normalizeShellKey(useSettingsStore.getState().defaultShell);
+    const resolvedShell = normalizedInputShell ?? (normalizedDefaultShell ?? null);
+
+    let newSid: string;
+    try {
+      newSid = await invoke<string>("pty_create", {
+        cwd: cwd ?? null,
+        envVars: null,
+        shell: resolvedShell,
+      });
+    } catch (err) {
+      toast.error("创建堆叠终端失败", { description: String(err) });
+      logError("pushStackTerminal failed", { sessionId, cwd, err });
+      return null;
+    }
+
+    const unlisten = await listen<PtyStatusPayload>(`pty-status-${newSid}`, (event) => {
+      const status = event.payload.status as SessionStatus;
+      set((state) => ({ sessionStatuses: { ...state.sessionStatuses, [newSid]: status } }));
+    });
+
+    const stackIds = [...(split.stackIds ?? [split.secondSessionId]), newSid];
+    const n = stackIds.length;
+    // 比例分配：第一个 80%，剩余的均分 20%（或根据数量调整）
+    const ratios = n === 1 ? [1] : [1 - (n - 1) * 0.1, ...Array(n - 1).fill(0.1)];
+
+    set((state) => ({
+      splits: {
+        ...state.splits,
+        [sessionId]: { ...split, stackIds, stackRatios: ratios },
+      },
+      sessionStatuses: { ...state.sessionStatuses, [newSid]: "running" },
+      statusListeners: { ...state.statusListeners, [newSid]: unlisten },
+    }));
+
+    return newSid;
   },
 
   restoreSessions: async (projectMap, projectHealth) => {
@@ -517,6 +611,156 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       return newIdMap;
     } finally {
       restoreInProgress = false;
+    }
+  },
+
+  // ===== 底部面板终端方法 =====
+  createPanelSession: async (projectId, cwd, title, startupCmd, envVars, shell) => {
+    const normalizedInputShell = normalizeShellKey(shell);
+    const normalizedDefaultShell = normalizeShellKey(useSettingsStore.getState().defaultShell);
+    const resolvedShell = normalizedInputShell ?? (projectId ? null : (normalizedDefaultShell ?? null));
+
+    let sessionId: string;
+    try {
+      sessionId = await invoke<string>("pty_create", {
+        cwd: cwd ?? null,
+        envVars: envVars ?? null,
+        shell: resolvedShell,
+      });
+    } catch (err) {
+      toast.error("创建面板终端失败", { description: String(err) });
+      throw err;
+    }
+
+    const session: TerminalSession = {
+      id: sessionId,
+      projectId,
+      title: title ?? "Terminal",
+      cwd,
+      shell: resolvedShell,
+      envVars,
+      startupCmd,
+    };
+
+    const unlisten = await listen<PtyStatusPayload>(`pty-status-${sessionId}`, (event) => {
+      const status = event.payload.status as SessionStatus;
+      set((state) => ({
+        sessionStatuses: { ...state.sessionStatuses, [sessionId]: status },
+      }));
+    });
+
+    set((state) => {
+      const newSessions = [...state.panelSessions, session];
+      savePanelSessions(newSessions, sessionId);
+      return {
+        panelSessions: newSessions,
+        panelActiveSessionId: sessionId,
+        sessionStatuses: { ...state.sessionStatuses, [sessionId]: "running" },
+        statusListeners: { ...state.statusListeners, [sessionId]: unlisten },
+      };
+    });
+
+    if (startupCmd) {
+      setTimeout(() => {
+        invoke("pty_write", { sessionId, data: startupCmd + "\r" }).catch(() => {});
+      }, 500);
+    }
+
+    return sessionId;
+  },
+
+  closePanelSession: async (id) => {
+    get().statusListeners[id]?.();
+    await invoke("pty_close", { sessionId: id }).catch(() => {});
+
+    const currentSessions = get().panelSessions;
+    const closedIdx = currentSessions.findIndex((s) => s.id === id);
+    const remaining = currentSessions.filter((s) => s.id !== id);
+    const newStatuses = { ...get().sessionStatuses };
+    const newListeners = { ...get().statusListeners };
+    delete newStatuses[id];
+    delete newListeners[id];
+
+    let newActiveId = get().panelActiveSessionId;
+    if (get().panelActiveSessionId === id && remaining.length > 0) {
+      // 选下一个，如果是最后一个则选前一个
+      const nextIdx = Math.min(closedIdx, remaining.length - 1);
+      newActiveId = remaining[nextIdx].id;
+    }
+
+    savePanelSessions(remaining, newActiveId);
+    set({
+      panelSessions: remaining,
+      panelActiveSessionId: newActiveId,
+      sessionStatuses: newStatuses,
+      statusListeners: newListeners,
+    });
+  },
+
+  setPanelActiveSession: (id) => {
+    set({ panelActiveSessionId: id });
+    savePanelSessions(get().panelSessions, id);
+  },
+
+  restorePanelSessions: async () => {
+    const { sessions: savedData, activeId: savedActiveId } = loadPanelSessionsData();
+    if (savedData.length === 0) return;
+
+    const newSessions: TerminalSession[] = [];
+    for (const sd of savedData) {
+      const normalizedShell = normalizeShellKey(sd.shell);
+      const resolvedShell = normalizedShell ?? (sd.projectId ? null : normalizeShellKey(useSettingsStore.getState().defaultShell) ?? null);
+
+      let sessionId: string;
+      try {
+        sessionId = await invoke<string>("pty_create", {
+          cwd: sd.cwd ?? null,
+          envVars: sd.envVars ?? null,
+          shell: resolvedShell,
+        });
+      } catch {
+        continue;
+      }
+
+      const unlisten = await listen<PtyStatusPayload>(`pty-status-${sessionId}`, (event) => {
+        const status = event.payload.status as SessionStatus;
+        useTerminalStore.setState((state) => ({
+          sessionStatuses: { ...state.sessionStatuses, [sessionId]: status },
+        }));
+      });
+
+      const session: TerminalSession = {
+        id: sessionId,
+        projectId: sd.projectId,
+        title: sd.title ?? "Terminal",
+        cwd: sd.cwd,
+        shell: resolvedShell,
+        envVars: sd.envVars,
+        startupCmd: sd.startupCmd,
+      };
+
+      newSessions.push(session);
+
+      useTerminalStore.setState((state) => ({
+        sessionStatuses: { ...state.sessionStatuses, [sessionId]: "running" },
+        statusListeners: { ...state.statusListeners, [sessionId]: unlisten },
+      }));
+
+      if (sd.startupCmd) {
+        setTimeout(() => {
+          invoke("pty_write", { sessionId, data: sd.startupCmd + "\r" }).catch(() => {});
+        }, 500);
+      }
+    }
+
+    if (newSessions.length > 0) {
+      const activeId = savedActiveId && newSessions.find((s) => s.id === savedActiveId)
+        ? savedActiveId
+        : newSessions[newSessions.length - 1].id;
+      set({
+        panelSessions: newSessions,
+        panelActiveSessionId: activeId,
+      });
     }
   },
 }));

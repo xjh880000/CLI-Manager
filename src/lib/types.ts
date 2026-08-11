@@ -270,6 +270,36 @@ export interface GitDiffPayload {
   diff: string;
 }
 
+export interface GitFileLogEntry {
+  hash: string;
+  subject: string;
+  author_date: string;
+  author_name: string;
+}
+
+export interface GitFileLogPayload {
+  file_path: string;
+  entries: GitFileLogEntry[];
+}
+
+export interface SqliteColumnInfo {
+  name: string;
+  col_type: string;
+}
+
+export interface SqliteTableInfo {
+  name: string;
+  columns: SqliteColumnInfo[];
+  rows: any[][];
+  row_count: number;
+}
+
+export interface SqliteDbPayload {
+  file_path: string;
+  tables: SqliteTableInfo[];
+  error: string | null;
+}
+
 export interface FileTreeNode {
   name: string;
   isDir: boolean;

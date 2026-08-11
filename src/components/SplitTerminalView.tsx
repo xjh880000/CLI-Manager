@@ -60,6 +60,35 @@ export function SplitTerminalView({
     [sessionId, split, setSplitRatio],
   );
 
+  // Render stacked terminals (multiple terminals stacked below each other)
+  if (split?.stackIds && split.stackRatios) {
+    const stackIds = [sessionId, ...split.stackIds.filter(s => s !== sessionId)];
+    const ratios = [1 - (stackIds.length - 1) * 0.1, ...Array(Math.max(0, stackIds.length - 1)).fill(0.1)];
+
+    return (
+      <div ref={containerRef} className="w-full h-full flex flex-col min-h-0">
+        {stackIds.map((sid, idx) => (
+          <div
+            key={sid}
+            className="overflow-hidden border-t border-border/30 first:border-t-0"
+            style={{ flex: idx === stackIds.length - 1 ? 1 : `0 0 ${ratios[idx] * 100}%` }}
+          >
+            <XTermTerminal
+              sessionId={sid}
+              isActive={isActive && sid === sessionId}
+              fontSize={fontSize}
+              fontFamily={fontFamily}
+              resolvedTheme={resolvedTheme}
+              terminalThemeName={terminalThemeName}
+              lightThemePalette={lightThemePalette}
+              darkThemePalette={darkThemePalette}
+            />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
   if (!split) {
     return (
       <XTermTerminal

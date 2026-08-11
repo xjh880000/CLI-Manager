@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useTerminalStore } from "../stores/terminalStore";
 import { useSettingsStore } from "../stores/settingsStore";
+import { useProjectStore } from "../stores/projectStore";
 import { useCommandPaletteStore } from "../components/CommandPalette";
 import { useHistoryStore } from "../stores/historyStore";
 import { useFileTreeStore } from "../stores/fileTreeStore";
@@ -18,23 +19,33 @@ export function eventToCombo(e: KeyboardEvent): string {
   // Ignore modifier-only presses
   if (["Control", "Shift", "Alt", "Meta"].includes(key)) return "";
 
+  // 反引号键特殊处理：Shift+反引号在 e.key 中为 "~"
+  // 但用户习惯说 "Ctrl+Shift+`" 而非 "Ctrl+Shift+~"
+  if (e.code === "Backquote") {
+    parts.push("`");
+    return parts.join("+");
+  }
+
   // Normalize key name
   const normalized = key.length === 1 ? key.toUpperCase() : key;
   parts.push(normalized);
   return parts.join("+");
 }
 
-export function useKeyboardShortcuts() {
+export function useKeyboardShortcuts(bottomPanelOpen?: boolean, toggleBottomPanel?: () => void) {
   const sessions = useTerminalStore((s) => s.sessions);
   const activeSessionId = useTerminalStore((s) => s.activeSessionId);
   const setActive = useTerminalStore((s) => s.setActive);
   const closeSession = useTerminalStore((s) => s.closeSession);
   const createSession = useTerminalStore((s) => s.createSession);
+  const createPanelSession = useTerminalStore((s) => s.createPanelSession);
+  const panelActiveSessionId = useTerminalStore((s) => s.panelActiveSessionId);
+  const setPanelActiveSession = useTerminalStore((s) => s.setPanelActiveSession);
   const shortcuts = useSettingsStore((s) => s.keyboardShortcuts);
   const viewMode = useSettingsStore((s) => s.viewMode);
 
   useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
+    const handler = async (e: KeyboardEvent) => {
       const combo = eventToCombo(e);
       if (!combo) return;
 
@@ -49,7 +60,15 @@ export function useKeyboardShortcuts() {
       if (combo === shortcuts.closeTerminal) {
         if (viewMode === "compact") return;
         e.preventDefault();
-        if (activeSessionId) closeSession(activeSessionId);
+        // 检测焦点是否在底部面板
+        const target = e.target as HTMLElement | null;
+        const inBottomPanel = target?.closest("[data-panel='bottom-terminal']");
+        if (inBottomPanel) {
+          const panelActiveId = useTerminalStore.getState().panelActiveSessionId;
+          if (panelActiveId) useTerminalStore.getState().closePanelSession(panelActiveId);
+        } else if (activeSessionId) {
+          closeSession(activeSessionId);
+        }
         return;
       }
 
@@ -92,11 +111,97 @@ export function useKeyboardShortcuts() {
       }
 
 
-      if (combo === shortcuts.newTerminal) {
+      // Ctrl+T: 新建默认终端（纯终端，不绑定项目）
+      if (combo === "Ctrl+T") {
         if (viewMode === "compact") return;
         e.preventDefault();
-        // 始终创建通用 Terminal，createSession 会自动与同类型标签分组
+        e.stopPropagation();
         createSession(undefined, undefined, "Terminal");
+        return;
+      }
+
+      // Ctrl+Shift+`: VSCode 风格 - 唤醒/隐藏底部集成终端面板
+      if (combo === shortcuts.newTerminal || combo === "Ctrl+Shift+`") {
+        if (viewMode === "compact") return;
+        e.preventDefault();
+        // 先确保面板打开
+        if (!bottomPanelOpen && toggleBottomPanel) {
+          toggleBottomPanel();
+        }
+        // 面板已打开时，创建新终端到面板
+        const activeSession = activeSessionId ? sessions.find((s) => s.id === activeSessionId) : null;
+        if (activeSession?.projectId) {
+          const project = useProjectStore.getState().projects.find((p) => p.id === activeSession.projectId);
+          if (project) {
+            const cmd = project.startup_cmd || project.cli_tool || undefined;
+            const shell = project.shell && project.shell !== "powershell" ? project.shell : undefined;
+            let envVars;
+            try { const p = JSON.parse(project.env_vars); if (typeof p === "object" && p && Object.keys(p).length > 0) envVars = p; } catch {}
+            createPanelSession(project.id, project.path, project.name, cmd, envVars, shell);
+            return;
+          }
+        }
+        createPanelSession(undefined, undefined, "Terminal");
+        return;
+      }
+
+      // Ctrl+PgUp/PgDn: 底部面板终端实例切换
+      if (combo === "Ctrl+PageUp" || combo === "Ctrl+PageDown") {
+        const target = e.target as HTMLElement | null;
+        const inBottomPanel = target?.closest("[data-panel='bottom-terminal']");
+        if (!inBottomPanel) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const store = useTerminalStore.getState();
+        const list = store.panelSessions;
+        if (list.length < 2) return;
+        const idx = list.findIndex((s) => s.id === store.panelActiveSessionId);
+        const next = combo === "Ctrl+PageDown"
+          ? (idx + 1) % list.length
+          : (idx - 1 + list.length) % list.length;
+        store.setPanelActiveSession(list[next].id);
+        return;
+      }
+
+      // Split terminal shortcut (Ctrl+Shift+5 by default, like VSCode)
+      if (combo === shortcuts.splitTerminal) {
+        if (viewMode === "compact" || !activeSessionId) return;
+        e.preventDefault();
+        const terminalStore = useTerminalStore.getState();
+        const activeSession = terminalStore.sessions.find((s) => s.id === activeSessionId);
+        // 已分屏则不重复分屏
+        if (terminalStore.splits[activeSessionId]) return;
+        const project = activeSession?.projectId
+          ? useProjectStore.getState().projects.find((p) => p.id === activeSession.projectId)
+          : undefined;
+        terminalStore.splitTerminal(activeSessionId, "horizontal", project?.path, project?.shell);
+        return;
+      }
+
+      // New terminal in current project shortcut (Ctrl+Shift+N by default)
+      if (combo === shortcuts.newProjectTerminal) {
+        if (viewMode === "compact" || !activeSessionId) return;
+        e.preventDefault();
+        const terminalStore = useTerminalStore.getState();
+        const activeSession = terminalStore.sessions.find((s) => s.id === activeSessionId);
+        if (activeSession?.projectId) {
+          const project = useProjectStore.getState().projects.find((p) => p.id === activeSession.projectId);
+          if (project) {
+            const cmd = project.startup_cmd || project.cli_tool || undefined;
+            const shell = project.shell && project.shell !== "powershell" ? project.shell : undefined;
+            let envVars: Record<string, string> | undefined;
+            try {
+              const parsed = JSON.parse(project.env_vars);
+              if (typeof parsed === "object" && parsed !== null && Object.keys(parsed).length > 0) {
+                envVars = parsed;
+              }
+            } catch { /* ignore invalid env json */ }
+            terminalStore.createSession(project.id, project.path, project.name, cmd, envVars, shell);
+            return;
+          }
+        }
+        // 没有项目时 fallback 到通用终端
+        terminalStore.createSession(undefined, undefined, "Terminal");
         return;
       }
 
@@ -181,5 +286,5 @@ export function useKeyboardShortcuts() {
 
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [sessions, activeSessionId, setActive, closeSession, createSession, shortcuts, viewMode]);
+  }, [sessions, activeSessionId, setActive, closeSession, createSession, createPanelSession, panelActiveSessionId, setPanelActiveSession, shortcuts, viewMode, bottomPanelOpen, toggleBottomPanel]);
 }

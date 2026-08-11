@@ -22,6 +22,20 @@ pub struct GitDiffPayload {
     pub diff: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct GitFileLogEntry {
+    pub hash: String,
+    pub subject: String,
+    pub author_date: String,
+    pub author_name: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GitFileLogPayload {
+    pub file_path: String,
+    pub entries: Vec<GitFileLogEntry>,
+}
+
 fn run_git(project_path: &str, args: &[&str]) -> Result<String, String> {
     let mut cmd = Command::new("git");
     cmd.args(["-c", "core.quotepath=false"]);
@@ -203,6 +217,46 @@ pub async fn git_diff(project_path: String, file_path: String) -> Result<GitDiff
         };
 
         Ok(GitDiffPayload { file_path, diff })
+    })
+    .await
+    .map_err(|e| format!("Task failed: {}", e))?
+}
+
+#[tauri::command]
+pub async fn git_file_log(project_path: String, file_path: Option<String>, max_count: Option<usize>) -> Result<GitFileLogPayload, String> {
+    tokio::task::spawn_blocking(move || {
+        let max = max_count.unwrap_or(50);
+        let format_str = "%H|%s|%ai|%an";
+        let max_count_arg = format!("--max-count={}", max);
+        let format_arg = format!("--format={}", format_str);
+        let mut args = vec![
+            "log",
+            "--oneline",
+            &max_count_arg,
+            &format_arg,
+        ];
+        if let Some(ref f) = file_path {
+            args.push("--");
+            args.push(f);
+        }
+        let log_output = run_git(&project_path, &args)?;
+
+        let entries = log_output
+            .lines()
+            .filter(|l| !l.is_empty())
+            .filter_map(|line| {
+                let parts: Vec<&str> = line.splitn(4, '|').collect();
+                if parts.len() < 4 { return None; }
+                Some(GitFileLogEntry {
+                    hash: parts[0].to_string(),
+                    subject: parts[1].to_string(),
+                    author_date: parts[2].to_string(),
+                    author_name: parts[3].to_string(),
+                })
+            })
+            .collect();
+
+        Ok(GitFileLogPayload { file_path: file_path.unwrap_or_default(), entries })
     })
     .await
     .map_err(|e| format!("Task failed: {}", e))?

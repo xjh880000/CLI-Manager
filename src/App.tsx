@@ -9,6 +9,8 @@ import { CommandPalette } from "./components/CommandPalette";
 import { StatsPanel } from "./components/stats/StatsPanel";
 import { GitPanel } from "./components/git/GitPanel";
 import { WindowTitleBar } from "./components/WindowTitleBar";
+import { BottomTerminalPanel } from "./components/BottomTerminalPanel";
+import { Terminal as TerminalIcon, ChevronDown, ChevronUp } from "lucide-react";
 import { useSettingsStore } from "./stores/settingsStore";
 import { useProjectStore } from "./stores/projectStore";
 import { useSessionStore } from "./stores/sessionStore";
@@ -16,6 +18,7 @@ import { useTerminalStore } from "./stores/terminalStore";
 import { useSyncStore } from "./stores/syncStore";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
 import { useHistoryStore } from "./stores/historyStore";
+import { useFileTreeStore } from "./stores/fileTreeStore";
 import { createPerfMarker, logWarn } from "./lib/logger";
 import "./App.css";
 
@@ -42,7 +45,52 @@ function App() {
   const [statsOpen, setStatsOpen] = useState(false);
   const restoreWindowWidthRef = useRef<number | null>(null);
 
-  useKeyboardShortcuts();
+  // 底部集成终端面板
+  const [bottomPanelOpen, setBottomPanelOpen] = useState(() => {
+    return localStorage.getItem("bottom-panel-open") === "true";
+  });
+  const [bottomPanelHeight, setBottomPanelHeight] = useState(() => {
+    const saved = localStorage.getItem("bottom-panel-height");
+    return saved ? parseInt(saved, 10) : 250;
+  });
+  const bottomDragRef = useRef(false);
+  const bottomStartYRef = useRef(0);
+  const bottomStartHRef = useRef(250);
+
+  const toggleBottomPanel = useCallback(() => {
+    setBottomPanelOpen((prev) => {
+      const next = !prev;
+      localStorage.setItem("bottom-panel-open", String(next));
+      return next;
+    });
+  }, []);
+
+  const handleBottomDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    bottomDragRef.current = true;
+    bottomStartYRef.current = e.clientY;
+    bottomStartHRef.current = bottomPanelHeight;
+    const onMove = (ev: MouseEvent) => {
+      if (!bottomDragRef.current) return;
+      const delta = bottomStartYRef.current - ev.clientY;
+      const newH = Math.max(100, Math.min(window.innerHeight - 200, bottomStartHRef.current + delta));
+      setBottomPanelHeight(newH);
+      localStorage.setItem("bottom-panel-height", String(newH));
+    };
+    const onUp = () => {
+      bottomDragRef.current = false;
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }, [bottomPanelHeight]);
+
+  useKeyboardShortcuts(bottomPanelOpen, toggleBottomPanel);
 
   useEffect(() => {
     const init = async () => {
@@ -62,6 +110,12 @@ function App() {
       const { projects, projectHealth } = useProjectStore.getState();
       const projectMap = new Map(projects.map((p) => [p.id, p]));
       await useTerminalStore.getState().restoreSessions(projectMap, projectHealth);
+
+      // 6. 恢复底部面板终端
+      await useTerminalStore.getState().restorePanelSessions();
+
+      // 7. 启动打开文件内容的自动刷新（AI / 其他软件修改后实时同步预览）
+      useFileTreeStore.getState().startContentAutoRefresh();
     };
     init().catch((err) => {
       toast.error("初始化失败", { description: String(err) });
@@ -209,11 +263,41 @@ function App() {
         <div className="flex min-h-0 flex-1">
           <Sidebar onOpenStats={handleOpenStats} />
           <main id="main-content" className="ui-main-shell flex min-w-0 flex-1 flex-col" tabIndex={-1}>
-            <div className="flex min-h-0 flex-1">
+            <div className="flex min-h-0 flex-1" data-panel="main-terminal">
               {gitPanelSide === "left" && <GitPanel />}
               <TerminalTabs />
               {gitPanelSide === "right" && <GitPanel />}
             </div>
+
+            {/* 底部面板切换按钮 */}
+            <div
+              onClick={toggleBottomPanel}
+              className="shrink-0 flex items-center justify-center h-[22px] cursor-pointer hover:bg-bg-tertiary/50 transition-colors group border-t border-border/50"
+              title={bottomPanelOpen ? "隐藏底部面板" : "显示底部面板"}
+            >
+              <TerminalIcon size={11} className="text-text-tertiary group-hover:text-text-secondary mr-1" />
+              {bottomPanelOpen ? (
+                <ChevronDown size={11} className="text-text-tertiary group-hover:text-text-secondary" />
+              ) : (
+                <ChevronUp size={11} className="text-text-tertiary group-hover:text-text-secondary" />
+              )}
+            </div>
+
+            {/* 底部集成终端面板 */}
+            {bottomPanelOpen && (
+              <>
+                {/* 拖拽手柄 */}
+                <div
+                  className="shrink-0 flex items-center justify-center h-[5px] cursor-row-resize group hover:bg-accent/20 active:bg-accent/30 transition-colors"
+                  onMouseDown={handleBottomDragStart}
+                >
+                  <div className="w-10 h-[3px] rounded-full bg-border group-hover:bg-accent/60 group-active:bg-accent transition-colors" />
+                </div>
+                <div className="shrink-0 border-t border-border overflow-hidden" style={{ height: bottomPanelHeight }}>
+                  <BottomTerminalPanel onClose={() => setBottomPanelOpen(false)} />
+                </div>
+              </>
+            )}
           </main>
         </div>
       )}

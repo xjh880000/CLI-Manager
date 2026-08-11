@@ -202,6 +202,7 @@ pub fn run() {
             commands::git::git_status,
             commands::git::git_init,
             commands::git::git_diff,
+            commands::git::git_file_log,
             commands::file_tree::list_project_files,
             commands::file_tree::read_file_content,
             commands::file_tree::write_file_content,
@@ -212,6 +213,7 @@ pub fn run() {
             commands::file_tree::copy_file,
             commands::file_tree::move_file,
             commands::file_tree::get_clipboard_files,
+            commands::file_tree::read_sqlite_db,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

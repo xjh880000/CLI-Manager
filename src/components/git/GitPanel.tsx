@@ -1,11 +1,14 @@
 import { useCallback, useRef, useEffect, useState, useMemo } from "react";
-import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight, ImageIcon, ListTree, List, ChevronsDown, ChevronsRight, FilePlus, Save, Pencil } from "lucide-react";
+import { GitBranch, RefreshCw, X, Loader2, GitCompareArrows, FileCode2, FileText, Copy, Check, ChevronRight, ImageIcon, ListTree, List, ChevronsDown, ChevronsRight, FilePlus, Save, Pencil, Clock, ChevronDown } from "lucide-react";
 import { useGitStore } from "../../stores/gitStore";
 import { useFileTreeStore } from "../../stores/fileTreeStore";
 import { useSettingsStore } from "../../stores/settingsStore";
 import { GitChangesList } from "./GitChangesList";
 import { GitDiffView } from "./GitDiffView";
+import { GitTimelineView } from "./GitTimelineView";
+import { SqliteViewer } from "../sqlite/SqliteViewer";
 import { FileTreeList } from "../fileTree/FileTreeList";
+import { SyntaxHighlight } from "../SyntaxHighlight";
 import { toast } from "sonner";
 import type { FileTreeNode } from "../../stores/fileTreeStore";
 import Markdown from "react-markdown";
@@ -33,9 +36,12 @@ export function GitPanel() {
     closePanel,
     loadStatus,
     loadDiff,
+    loadFileTimeline,
     clearSelection,
     startAutoRefresh,
     stopAutoRefresh,
+    timeline,
+    timelineLoading,
   } = useGitStore();
 
   const {
@@ -61,6 +67,9 @@ export function GitPanel() {
     saveFile,
     createFile,
     deleteFile,
+    sqliteTables,
+    sqliteLoading,
+    sqliteError,
   } = useFileTreeStore();
 
   const gitPanelLeftRatio = useSettingsStore((s) => s.gitPanelLeftRatio);
@@ -338,6 +347,13 @@ export function GitPanel() {
     }
   }, [files]);
 
+  // 自动加载项目级 Git 时间线（展示全部提交历史）
+  useEffect(() => {
+    const projectPath = currentProjectPath || useFileTreeStore.getState().currentProjectPath;
+    if (!projectPath) return;
+    loadFileTimeline(projectPath);
+  }, [currentProjectPath, loadFileTimeline]);
+
   // ESC 关闭查看面板
   useEffect(() => {
     if (!selectedFile && !selectedPath && !showNewFileInput) return;
@@ -567,158 +583,108 @@ export function GitPanel() {
         </div>
       ) : (
         <div ref={contentRef} className="flex flex-1 min-h-0 overflow-hidden">
-          {/* Left Column: Changed Files List + File Content Preview */}
+          {/* Left Column: Changed Files List + File Content Preview + Timeline (35:65 split) */}
           <div className="flex flex-col min-h-0 overflow-hidden" style={{ width: leftPct, minWidth: 0 }}>
-            {/* 文件内容预览 - 优先显示 */}
-            {selectedPath ? (
-              <div className="flex flex-col min-h-0 overflow-hidden flex-1">
-                <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0">
-                  <button
-                    onClick={clearFileSelection}
-                    className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
-                    title="返回文件树"
-                  >
-                    <ChevronRight size={14} className="rotate-180" />
-                  </button>
-                  {selectedMimeType ? (
-                    <ImageIcon size={12} className="text-text-secondary shrink-0" />
-                  ) : (
-                    <FileText size={12} className="text-text-secondary shrink-0" />
-                  )}
-                  <span className="text-[12px] font-medium text-text-primary truncate flex-1">
-                    {selectedPath.split(/[/\\]/).pop()}
-                  </span>
-                  {selectedFileSize !== null && (
-                    <span className="text-[10px] text-text-tertiary shrink-0">
-                      {selectedFileSize > 1024
-                        ? `${(selectedFileSize / 1024).toFixed(1)} KB`
-                        : `${selectedFileSize} B`}
-                    </span>
-                  )}
-                  {/* Markdown 视图切换按钮 */}
-                  {isMarkdownFile(selectedPath) && !isEditing && !selectedMimeType && (
+            {/* Top: 文件内容预览或已更改文件列表 — 可伸缩，配合时间线拖拽 */}
+            <div className="flex flex-col min-h-0 overflow-hidden" style={{ flex: "1 1 auto", minHeight: "80px" }}>
+              {selectedPath ? (
+                <>
+                  <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0">
                     <button
-                      onClick={() => setMarkdownViewMode(markdownViewMode === "rendered" ? "source" : "rendered")}
+                      onClick={clearFileSelection}
                       className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
-                      title={markdownViewMode === "rendered" ? "查看源码" : "查看渲染"}
+                      title="返回文件树"
                     >
-                      {markdownViewMode === "rendered" ? <FileCode2 size={11} /> : <FileText size={11} />}
+                      <ChevronRight size={14} className="rotate-180" />
                     </button>
-                  )}
-                  {/* 编辑按钮 */}
-                  {!selectedMimeType && !isEditing && (
-                    <button
-                      onClick={startEditing}
-                      className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
-                      title="编辑文件 (双击文件)"
-                    >
-                      <Pencil size={11} />
-                    </button>
-                  )}
-                  {/* 保存按钮 */}
-                  {isEditing && (
-                    <button
-                      onClick={handleSave}
-                      className="p-0.5 rounded hover:bg-accent/20 text-accent transition-colors"
-                      title="保存 (Ctrl+S)"
-                    >
-                      <Save size={11} />
-                    </button>
-                  )}
-                  {/* 复制内容按钮（下拉菜单） */}
-                  <div className="relative" ref={copyMenuRef}>
-                    <button
-                      onClick={() => {
-                        if (isMarkdownFile(selectedPath)) {
-                          setShowCopyMenu(!showCopyMenu);
-                        } else {
-                          handleCopySource();
-                        }
-                      }}
-                      disabled={!selectedFileContent || !!selectedMimeType}
-                      className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50"
-                      title="复制内容"
-                    >
-                      {copied ? <Check size={11} className="text-green-500" /> : <Copy size={11} />}
-                    </button>
-                    {showCopyMenu && isMarkdownFile(selectedPath) && (
-                      <div className="absolute right-0 top-full mt-1 bg-bg-secondary border border-border rounded-lg shadow-xl py-1 z-50 min-w-[140px]">
-                        <button
-                          onClick={handleCopySource}
-                          className="flex items-center gap-2 w-full px-3 py-1.5 text-[11px] text-text-primary hover:bg-accent/15 transition-colors"
-                        >
-                          <Copy size={11} className="text-text-tertiary" />
-                          <span>复制源码</span>
-                        </button>
-                        <button
-                          onClick={handleCopyRendered}
-                          className="flex items-center gap-2 w-full px-3 py-1.5 text-[11px] text-text-primary hover:bg-accent/15 transition-colors"
-                        >
-                          <FileText size={11} className="text-text-tertiary" />
-                          <span>复制渲染文本</span>
-                        </button>
-                      </div>
+                    {selectedMimeType ? (
+                      <ImageIcon size={12} className="text-text-secondary shrink-0" />
+                    ) : (
+                      <FileText size={12} className="text-text-secondary shrink-0" />
                     )}
-                  </div>
-                </div>
-                <div className="flex-1 overflow-auto bg-bg-primary min-h-0">
-                  {contentLoading ? (
-                    <div className="flex items-center justify-center py-4">
-                      <Loader2 size={16} className="animate-spin text-text-tertiary" />
-                    </div>
-                  ) : selectedFileContent !== null ? (
-                    selectedMimeType ? (
-                      <div className="flex items-center justify-center p-3">
-                        <img src={selectedFileContent} alt={selectedPath} className="max-w-full max-h-full object-contain" />
-                      </div>
-                    ) : isEditing ? (
-                      <textarea
-                        ref={textareaRef}
-                        value={editContent}
-                        onChange={(e) => setEditContent(e.target.value)}
-                        className="w-full h-full bg-bg-primary text-text-primary p-3 text-[12px] font-mono leading-relaxed resize-none focus:outline-none"
-                        spellCheck={false}
-                      />
-                    ) : isMarkdownFile(selectedPath) ? (
-                      markdownViewMode === "rendered" ? (
-                        <div ref={markdownPreviewRef} className="p-3 markdown-preview prose prose-sm prose-invert max-w-none">
-                          <Markdown remarkPlugins={[remarkGfm, remarkBreaks]}>
-                            {selectedFileContent || ""}
-                          </Markdown>
+                    <span className="text-[12px] font-medium text-text-primary truncate flex-1">
+                      {selectedPath.split(/[/\\]/).pop()}
+                    </span>
+                    {selectedFileSize !== null && (
+                      <span className="text-[10px] text-text-tertiary shrink-0">
+                        {selectedFileSize > 1024
+                          ? `${(selectedFileSize / 1024).toFixed(1)} KB`
+                          : `${selectedFileSize} B`}
+                      </span>
+                    )}
+                    {isMarkdownFile(selectedPath) && !isEditing && !selectedMimeType && (
+                      <button onClick={() => setMarkdownViewMode(markdownViewMode === "rendered" ? "source" : "rendered")}
+                        className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors"
+                        title={markdownViewMode === "rendered" ? "查看源码" : "查看渲染"}>
+                        {markdownViewMode === "rendered" ? <FileCode2 size={11} /> : <FileText size={11} />}
+                      </button>
+                    )}
+                    {!selectedMimeType && !isEditing && (
+                      <button onClick={startEditing} className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors" title="编辑文件">
+                        <Pencil size={11} />
+                      </button>
+                    )}
+                    {isEditing && (
+                      <button onClick={handleSave} className="p-0.5 rounded hover:bg-accent/20 text-accent transition-colors" title="保存 (Ctrl+S)">
+                        <Save size={11} />
+                      </button>
+                    )}
+                    <div className="relative" ref={copyMenuRef}>
+                      <button onClick={() => { if (isMarkdownFile(selectedPath)) setShowCopyMenu(!showCopyMenu); else handleCopySource(); }}
+                        disabled={!selectedFileContent || !!selectedMimeType}
+                        className="p-0.5 rounded hover:bg-bg-tertiary text-text-tertiary hover:text-text-primary transition-colors disabled:opacity-50" title="复制内容">
+                        {copied ? <Check size={11} className="text-green-500" /> : <Copy size={11} />}
+                      </button>
+                      {showCopyMenu && isMarkdownFile(selectedPath) && (
+                        <div className="absolute right-0 top-full mt-1 bg-bg-secondary border border-border rounded-lg shadow-xl py-1 z-50 min-w-[140px]">
+                          <button onClick={handleCopySource} className="flex items-center gap-2 w-full px-3 py-1.5 text-[11px] text-text-primary hover:bg-accent/15 transition-colors"><Copy size={11} /><span>复制源码</span></button>
+                          <button onClick={handleCopyRendered} className="flex items-center gap-2 w-full px-3 py-1.5 text-[11px] text-text-primary hover:bg-accent/15 transition-colors"><FileText size={11} /><span>复制渲染文本</span></button>
                         </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex-1 overflow-auto bg-bg-primary min-h-0">
+                    {sqliteTables.length > 0 ? (
+                      <SqliteViewer tables={sqliteTables} loading={sqliteLoading} error={sqliteError} fileName={selectedPath?.split(/[/\\]/).pop() ?? ""} />
+                    ) : sqliteLoading || contentLoading ? (
+                      <div className="flex items-center justify-center py-4"><Loader2 size={16} className="animate-spin text-text-tertiary" /></div>
+                    ) : selectedFileContent !== null ? (
+                      selectedMimeType ? (
+                        <div className="flex items-center justify-center p-3"><img src={selectedFileContent} alt={selectedPath} className="max-w-full max-h-full object-contain" /></div>
+                      ) : isEditing ? (
+                        <textarea ref={textareaRef} value={editContent} onChange={(e) => setEditContent(e.target.value)}
+                          className="w-full h-full bg-bg-primary text-text-primary p-3 text-[12px] font-mono leading-relaxed resize-none focus:outline-none" spellCheck={false} />
+                      ) : isMarkdownFile(selectedPath) ? (
+                        markdownViewMode === "rendered" ? (
+                          <div ref={markdownPreviewRef} className="p-3 markdown-preview prose prose-sm prose-invert max-w-none"><Markdown remarkPlugins={[remarkGfm, remarkBreaks]}>{selectedFileContent || ""}</Markdown></div>
+                        ) : (
+                          <SyntaxHighlight code={selectedFileContent || ""} filePath={selectedPath} />
+                        )
                       ) : (
-                        <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
-                          {selectedFileContent || ""}
-                        </pre>
+                        <SyntaxHighlight code={selectedFileContent || ""} filePath={selectedPath} />
                       )
                     ) : (
-                      <pre className="text-[12px] text-text-primary p-3 whitespace-pre-wrap break-all font-mono leading-relaxed">
-                        {selectedFileContent || ""}
-                      </pre>
-                    )
-                  ) : (
-                    <div className="flex items-center justify-center py-4 text-text-tertiary text-[12px]">
-                      无法读取文件内容
-                    </div>
-                  )}
-                </div>
-              </div>
-            ) : (
-              /* 已更改文件列表 */
-              <>
-                <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
-                  <List size={12} className="text-text-tertiary shrink-0" />
-                  <span>已更改</span>
-                  <span className="text-text-tertiary ml-auto">{files.length}</span>
-                </div>
-                <GitChangesList
-                  files={files}
-                  selectedFile={selectedFile}
-                  onSelectFile={handleSelectGitFile}
-                  projectPath={currentProjectPath}
-                />
-              </>
-            )}
+                      <div className="flex items-center justify-center py-4 text-text-tertiary text-[12px]">无法读取文件内容</div>
+                    )}
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="flex items-center gap-1.5 px-2 py-1.5 border-b border-border shrink-0 text-[13px] text-text-secondary font-medium">
+                    <List size={12} className="text-text-tertiary shrink-0" />
+                    <span>已更改</span>
+                    <span className="text-text-tertiary ml-auto">{files.length}</span>
+                  </div>
+                  <GitChangesList files={files} selectedFile={selectedFile} onSelectFile={handleSelectGitFile} projectPath={currentProjectPath} />
+                </>
+              )}
+            </div>
+            {/* 时间线：左侧列底部展示项目提交历史 (65%) */}
+            <TimelineSection
+              branch={branch}
+              timeline={timeline}
+              timelineLoading={timelineLoading}
+            />
           </div>
 
           {/* Draggable Divider */}
@@ -808,47 +774,49 @@ export function GitPanel() {
             </div>
 
             {/* Tab Content */}
-            {activeTab === "changes" ? (
-              // 更改 tab - 层级树视图
-              <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                {changesTree.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
-                    <GitCompareArrows size={20} className="mb-2 opacity-40" />
-                    <span>没有更改</span>
-                  </div>
-                ) : (
-                  <FileTreeList
-                    tree={changesTree}
-                    selectedPath={selectedPath}
-                    expandedPaths={expandedPaths}
-                    onSelectFile={handleSelectTreeFile}
-                    onDoubleClickFile={handleDoubleClickFile}
-                    onToggleExpand={toggleExpand}
-                    projectPath={currentProjectPath}
-                  />
-                )}
-              </div>
-            ) : (
-              // 所有文件 tab - 完整文件树
-              <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
-                {tree.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
-                    <FileCode2 size={20} className="mb-2 opacity-40" />
-                    <span>No files</span>
-                  </div>
-                ) : (
-                  <FileTreeList
-                    tree={tree}
-                    selectedPath={selectedPath}
-                    expandedPaths={expandedPaths}
-                    onSelectFile={handleSelectTreeFile}
-                    onDoubleClickFile={handleDoubleClickFile}
-                    onToggleExpand={toggleExpand}
-                    projectPath={currentProjectPath}
-                  />
-                )}
-              </div>
-            )}
+            <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+              {activeTab === "changes" ? (
+                // 更改 tab - 层级树视图
+                <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                  {changesTree.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
+                      <GitCompareArrows size={20} className="mb-2 opacity-40" />
+                      <span>没有更改</span>
+                    </div>
+                  ) : (
+                    <FileTreeList
+                      tree={changesTree}
+                      selectedPath={selectedPath}
+                      expandedPaths={expandedPaths}
+                      onSelectFile={handleSelectTreeFile}
+                      onDoubleClickFile={handleDoubleClickFile}
+                      onToggleExpand={toggleExpand}
+                      projectPath={currentProjectPath}
+                    />
+                  )}
+                </div>
+              ) : (
+                // 所有文件 tab - 完整文件树
+                <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+                  {tree.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-8 text-text-tertiary text-[12px]">
+                      <FileCode2 size={20} className="mb-2 opacity-40" />
+                      <span>No files</span>
+                    </div>
+                  ) : (
+                    <FileTreeList
+                      tree={tree}
+                      selectedPath={selectedPath}
+                      expandedPaths={expandedPaths}
+                      onSelectFile={handleSelectTreeFile}
+                      onDoubleClickFile={handleDoubleClickFile}
+                      onToggleExpand={toggleExpand}
+                      projectPath={currentProjectPath}
+                    />
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -861,6 +829,108 @@ export function GitPanel() {
             diff={diff}
             loading={diffLoading}
             onClose={clearSelection}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Timeline section at the bottom of the file tree column (VSCode-style) */
+function TimelineSection({
+  branch,
+  timeline,
+  timelineLoading,
+}: {
+  branch: string | null;
+  timeline: import("../../lib/types").GitFileLogEntry[];
+  timelineLoading: boolean;
+}) {
+  const [collapsed, setCollapsed] = useState(false);
+  const [ratio, setRatio] = useState(() => {
+    const saved = localStorage.getItem("git-timeline-ratio");
+    return saved ? parseFloat(saved) : 0.65;
+  });
+  const draggingRef = useRef(false);
+  const startYRef = useRef(0);
+  const startRatioRef = useRef(0.65);
+  const containerRef = useRef<HTMLElement | null>(null);
+
+  const handleDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    // 手柄结构: drag handle → timeline section → left column wrapper
+    const handle = e.currentTarget as HTMLElement;
+    const timelineSection = handle.parentElement;
+    const leftColumn = timelineSection?.parentElement;
+    if (!leftColumn) return;
+    // 再往上一层是整个 Git 面板的容器（flex-col row），用它做比例参考
+    const container = leftColumn.parentElement;
+    if (!container) return;
+    containerRef.current = container;
+    draggingRef.current = true;
+    startYRef.current = e.clientY;
+    startRatioRef.current = ratio;
+
+    const onMove = (ev: MouseEvent) => {
+      if (!draggingRef.current || !containerRef.current) return;
+      const rect = containerRef.current.getBoundingClientRect();
+      if (rect.height < 50) return;
+      const delta = ev.clientY - startYRef.current;
+      const newRatio = Math.max(0.2, Math.min(0.8, startRatioRef.current - delta / rect.height));
+      setRatio(newRatio);
+      localStorage.setItem("git-timeline-ratio", String(newRatio));
+    };
+
+    const onUp = () => {
+      draggingRef.current = false;
+      containerRef.current = null;
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    };
+
+    document.body.style.cursor = "row-resize";
+    document.body.style.userSelect = "none";
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+  }, [ratio]);
+
+  return (
+    <div className="border-t border-border flex flex-col min-h-0 overflow-hidden" style={{ flex: `0 0 ${ratio * 100}%` }}>
+      {/* Drag handle (top edge) - 8px 高便于点击 */}
+      <div
+        className="h-[8px] shrink-0 cursor-row-resize group flex items-center justify-center hover:bg-accent/20 active:bg-accent/30 transition-colors"
+        onMouseDown={handleDragStart}
+      >
+        <div className="w-10 h-[3px] bg-border group-hover:bg-accent/60 group-active:bg-accent rounded-full transition-colors" />
+      </div>
+
+      {/* Header - clickable to collapse/expand */}
+      <button
+        onClick={() => setCollapsed(!collapsed)}
+        className="flex items-center gap-1.5 w-full px-2 py-1.5 hover:bg-bg-tertiary/20 transition-colors text-left shrink-0"
+      >
+        <Clock size={11} className="text-text-tertiary shrink-0" />
+        <span className="text-[11px] font-medium text-text-secondary">时间线</span>
+        {branch && (
+          <span className="text-[10px] text-text-tertiary">{branch}</span>
+        )}
+        {timeline.length > 0 && (
+          <span className="text-[10px] text-text-tertiary ml-auto shrink-0">{timeline.length} 次提交</span>
+        )}
+        <ChevronDown
+          size={11}
+          className={`text-text-tertiary shrink-0 transition-transform ml-1 ${collapsed ? "-rotate-90" : ""}`}
+        />
+      </button>
+
+      {/* Content */}
+      {!collapsed && (
+        <div className="flex-1 overflow-y-auto min-h-0">
+          <GitTimelineView
+            entries={timeline}
+            loading={timelineLoading}
           />
         </div>
       )}

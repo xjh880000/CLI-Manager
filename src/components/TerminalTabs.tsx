@@ -95,6 +95,7 @@ export function TerminalTabs() {
   const [contextMenu, setContextMenu] = useState<null | { sessionId: string; x: number; y: number }>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
+
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
 
   // Auto-scroll active tab into view
@@ -107,21 +108,12 @@ export function TerminalTabs() {
   }, [activeSessionId]);
 
   // Sync Git panel when active tab changes or sessions/projects load
-  // loaded 为 false 时也要执行（可能是新建终端的情况）
   useEffect(() => {
-    if (!loaded && sessions.length === 0) return; // 没有会话且未加载完成时等待
+    if (!loaded && sessions.length === 0) return;
     const activeSession = sessions.find((s) => s.id === activeSessionId);
     const project = activeSession?.projectId
       ? projects.find((p) => p.id === activeSession.projectId)
       : null;
-    console.log("[TerminalTabs] Git sync:", {
-      activeSessionId,
-      projectId: activeSession?.projectId,
-      projectPath: project?.path,
-      sessionsCount: sessions.length,
-      projectsCount: projects.length,
-      loaded,
-    });
     clearGitSelection();
     syncGitProject(project?.path);
   }, [activeSessionId, sessions, projects, loaded]);
@@ -138,7 +130,6 @@ export function TerminalTabs() {
       await openWindowsTerminal([{ title: "Terminal" }]);
       return;
     }
-    // 始终创建通用 Terminal（无 projectId），createSession 会自动与同类型标签分组
     await createSession(undefined, undefined, "Terminal");
   };
 
@@ -191,6 +182,7 @@ export function TerminalTabs() {
   return (
     <div className="ui-terminal-tabs-shell flex h-full min-h-0 flex-col flex-1 min-w-0">
       <div className="ui-terminal-chrome">
+        {/* 标签栏：只显示当前项目的终端 */}
         <div className="ui-terminal-tab-scroll flex h-full min-w-0 flex-1 items-center overflow-x-auto px-1.5">
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
             <SortableContext items={sessionIds} strategy={horizontalListSortingStrategy}>
@@ -209,7 +201,7 @@ export function TerminalTabs() {
             </SortableContext>
           </DndContext>
         </div>
-        <div className="ui-terminal-actions flex h-full shrink-0 items-center gap-2 px-2.5">
+        <div className="ui-terminal-actions flex h-full shrink-0 items-center gap-1 px-2">
           <button
             onClick={handleNewTab}
             className="ui-flat-action ui-toolbar-button ui-primary-action"
@@ -223,9 +215,7 @@ export function TerminalTabs() {
           <CommandTemplatePanel />
           <CommandHistoryPanel compact />
           <button
-            onClick={() => {
-              void toggleHistory();
-            }}
+            onClick={() => { void toggleHistory(); }}
             className={`ui-flat-action ui-toolbar-button ${historyOpen ? "ui-primary-action" : "ui-history-primary"}`}
             title="历史会话（Ctrl+K）"
             aria-label={historyOpen ? "关闭历史会话面板" : "打开历史会话面板"}
@@ -235,7 +225,6 @@ export function TerminalTabs() {
             <Search size={13} strokeWidth={1.8} />
             <span>会话历史</span>
           </button>
-          {/* Git panel is always visible, no toggle needed */}
         </div>
       </div>
 
@@ -243,56 +232,22 @@ export function TerminalTabs() {
       {contextMenu && (
         <Portal>
           <div className="context-menu" style={{ left: menuX, top: menuY }} ref={contextMenuRef} role="menu">
-            <button
-              className="context-menu-item" role="menuitem"
-              onClick={() => { closeSession(contextMenu.sessionId); setContextMenu(null); }}
-            >
-              关闭终端
-            </button>
-            <button
-              className="context-menu-item" role="menuitem"
-              onClick={() => { handleCloseOthers(contextMenu.sessionId); setContextMenu(null); }}
-            >
-              关闭其它终端
-            </button>
-            <button
-              className="context-menu-item" role="menuitem"
-              onClick={() => { handleNewTab(); setContextMenu(null); }}
-            >
-              新建终端
-            </button>
+            <button className="context-menu-item" role="menuitem"
+              onClick={() => { closeSession(contextMenu.sessionId); setContextMenu(null); }}>关闭终端</button>
+            <button className="context-menu-item" role="menuitem"
+              onClick={() => { handleCloseOthers(contextMenu.sessionId); setContextMenu(null); }}>关闭其它终端</button>
+            <button className="context-menu-item" role="menuitem"
+              onClick={() => { handleNewTab(); setContextMenu(null); }}>新建终端</button>
             <div className="my-1 h-px bg-surface-container-high" />
             {splits[contextMenu.sessionId] ? (
-              <button
-                className="context-menu-item" role="menuitem"
-                onClick={() => { unsplitTerminal(contextMenu.sessionId); setContextMenu(null); }}
-              >
-                取消分屏
-              </button>
+              <button className="context-menu-item" role="menuitem"
+                onClick={() => { unsplitTerminal(contextMenu.sessionId); setContextMenu(null); }}>取消分屏</button>
             ) : (
               <>
-                <button
-                  className="context-menu-item" role="menuitem"
-                  onClick={() => {
-                    const session = sessions.find((s) => s.id === contextMenu.sessionId);
-                    const project = session?.projectId ? projects.find((p) => p.id === session.projectId) : undefined;
-                    splitTerminal(contextMenu.sessionId, "horizontal", project?.path, project?.shell);
-                    setContextMenu(null);
-                  }}
-                >
-                  水平分屏
-                </button>
-                <button
-                  className="context-menu-item" role="menuitem"
-                  onClick={() => {
-                    const session = sessions.find((s) => s.id === contextMenu.sessionId);
-                    const project = session?.projectId ? projects.find((p) => p.id === session.projectId) : undefined;
-                    splitTerminal(contextMenu.sessionId, "vertical", project?.path, project?.shell);
-                    setContextMenu(null);
-                  }}
-                >
-                  垂直分屏
-                </button>
+                <button className="context-menu-item" role="menuitem"
+                  onClick={() => { const ses = sessions.find(s => s.id === contextMenu.sessionId); const p = ses?.projectId ? projects.find(pr => pr.id === ses.projectId) : undefined; splitTerminal(contextMenu.sessionId, "horizontal", p?.path, p?.shell); setContextMenu(null); }}>水平分屏</button>
+                <button className="context-menu-item" role="menuitem"
+                  onClick={() => { const ses = sessions.find(s => s.id === contextMenu.sessionId); const p = ses?.projectId ? projects.find(pr => pr.id === ses.projectId) : undefined; splitTerminal(contextMenu.sessionId, "vertical", p?.path, p?.shell); setContextMenu(null); }}>垂直分屏</button>
               </>
             )}
           </div>
@@ -301,43 +256,26 @@ export function TerminalTabs() {
 
       <div className="flex-1 min-h-0 overflow-hidden px-3 pb-3 pt-3">
         {historyOpen ? (
-          <div className="ui-surface-card h-full min-h-0 overflow-hidden">
-            <HistoryWorkspace />
-          </div>
+          <div className="ui-surface-card h-full min-h-0 overflow-hidden"><HistoryWorkspace /></div>
         ) : (
-          <div
-            className="ui-terminal-well relative h-full min-h-0"
-            data-terminal-mode={terminalThemeMode}
-            style={terminalWellStyle}
-          >
+          <div className="ui-terminal-well relative h-full min-h-0" data-terminal-mode={terminalThemeMode} style={terminalWellStyle}>
             {sessions.map((s) => (
-              <div
-                key={s.id}
-                className="absolute inset-0"
-                style={{ display: s.id === activeSessionId ? "block" : "none" }}
-              >
+              <div key={s.id} className="absolute inset-0"
+                style={{ display: s.id === activeSessionId ? "block" : "none" }}>
                 <SplitTerminalView
                   sessionId={s.id}
                   split={splits[s.id]}
                   isActive={s.id === activeSessionId}
-                  fontSize={fontSize}
-                  fontFamily={fontFamily}
-                  resolvedTheme={resolvedTheme}
+                  fontSize={fontSize} fontFamily={fontFamily} resolvedTheme={resolvedTheme}
                   terminalThemeName={effectiveTerminalThemeName}
-                  lightThemePalette={lightThemePalette}
-                  darkThemePalette={darkThemePalette}
-                />
+                  lightThemePalette={lightThemePalette} darkThemePalette={darkThemePalette} />
               </div>
             ))}
             {sessions.length === 0 && externalTerminalMode === "internal" && (
               <div className="flex h-full items-center justify-center">
-                <EmptyState
-                  icon={<Terminal size={40} strokeWidth={1} />}
-                  title="无活跃终端"
-                  description="Ctrl+Shift+T 新建终端，或从左侧项目列表双击启动"
-                  tone="inverse"
-                  action={{ label: "打开终端", onClick: handleNewTab }}
-                />
+                <EmptyState icon={<Terminal size={40} strokeWidth={1} />}
+                  title="无活跃终端" description="Ctrl+Shift+` 新建终端，或从左侧项目列表双击启动"
+                  tone="inverse" action={{ label: "打开终端", onClick: handleNewTab }} />
               </div>
             )}
           </div>
