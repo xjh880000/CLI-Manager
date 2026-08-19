@@ -133,6 +133,7 @@ function normalizeSummary(raw: unknown): HistorySessionSummary {
     updated_at: asNumber(rec.updated_at ?? rec.updatedAt),
     message_count: asNumber(rec.message_count ?? rec.messageCount),
     branch: asString(rec.branch || "") || null,
+    cwd: asString(rec.cwd || "") || null,
   };
 }
 
@@ -734,6 +735,7 @@ export const useHistoryStore = create<HistoryStore>((set, get) => ({
       updated_at: item.updated_at,
       message_count: item.message_count,
       branch: item.branch,
+      cwd: item.cwd,
     }));
     const sessions = applyMeta(summaries, nextMetaMap);
     set({ metaMap: nextMetaMap, sessions });

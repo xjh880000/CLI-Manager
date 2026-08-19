@@ -721,6 +721,18 @@ samp,
   color: var(--text-muted);
 }
 
+/* 项目节点左侧的展开/折叠按钮（复用原状态图标位置） */
+.ui-tree-expand-toggle {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.ui-tree-expand-toggle:hover {
+  background-color: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.ui-tree-expand-toggle[aria-expanded="true"] {
+  color: var(--accent);
+}
+
 .ui-tree-status-dot {
   box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 14%, transparent);
 }
@@ -1775,5 +1787,74 @@ samp,
   max-width: 100%;
   border-radius: 8px;
 }
+
+/* ===== 侧边栏项目近期对话 ===== */
+.ui-session-source-switcher {
+  color: var(--text-secondary);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  border-radius: 999px;
+  transition:
+    color var(--animate-duration-fast),
+    border-color var(--animate-duration-fast),
+    background-color var(--animate-duration-fast);
+}
+.ui-session-source-switcher:hover {
+  color: var(--text-primary);
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border) 55%);
+  background-color: color-mix(in srgb, var(--surface-container-high) 55%, transparent);
+}
+
+.ui-session-source-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background-color: var(--text-tertiary);
+  flex-shrink: 0;
+}
+.ui-session-source-dot[data-source="claude"] {
+  background-color: #d97757;
+}
+.ui-session-source-dot[data-source="codex"] {
+  background-color: #7aa2f7;
+}
+.ui-session-source-dot[data-source="all"] {
+  background: linear-gradient(135deg, #d97757 0 50%, #7aa2f7 50% 100%);
+}
+
+.ui-session-source-menu {
+  box-shadow: 0 8px 24px color-mix(in srgb, #000 22%, transparent);
+}
+
+.ui-session-row {
+  border: 1px solid transparent;
+}
+.ui-session-row:hover {
+  background-color: color-mix(in srgb, var(--surface-container-high) 55%, transparent);
+}
+.ui-session-row:active {
+  background-color: color-mix(in srgb, var(--surface-container-high) 75%, transparent);
+}
+
+.ui-session-time {
+  font-variant-numeric: tabular-nums;
+}
+
+.ui-session-source-badge[data-source="claude"] {
+  color: #d97757;
+  background-color: color-mix(in srgb, #d97757 14%, transparent);
+}
+.ui-session-source-badge[data-source="codex"] {
+  color: #7aa2f7;
+  background-color: color-mix(in srgb, #7aa2f7 14%, transparent);
+}
+
+.ui-session-overflow:hover {
+  background-color: color-mix(in srgb, var(--surface-container-high) 45%, transparent);
+}
+
+.ui-session-loading {
+  font-style: italic;
+}
+
 
 

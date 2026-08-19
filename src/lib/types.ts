@@ -117,6 +117,7 @@ export interface HistorySessionSummary {
   updated_at: number;
   message_count: number;
   branch?: string | null;
+  cwd?: string | null;
 }
 
 export interface HistoryMessage {

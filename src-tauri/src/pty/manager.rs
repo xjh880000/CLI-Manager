@@ -75,6 +75,11 @@ impl PtyManager {
             cmd.arg(a);
         }
 
+        // 清除 Claude Code 子会话标记：CLI-Manager 可能运行在 Claude Code 环境里，
+        // PTY 会继承 CLAUDE_CODE_CHILD_SESSION 环境变量，导致在其中启动 `claude` 时
+        // 被识别为子会话、关闭 transcript saving（无法保存会话记录）。这里显式移除。
+        cmd.env_remove("CLAUDE_CODE_CHILD_SESSION");
+
         if let Some(dir) = cwd {
             cmd.cwd(dir);
         }

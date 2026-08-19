@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { Store } from "@tauri-apps/plugin-store";
 import { invoke } from "@tauri-apps/api/core";
 import { resolveAutoTerminalThemeId } from "../lib/terminalThemes";
+import type { HistorySource } from "../lib/types";
 
 export type ThemeMode = "dark" | "light" | "system";
 export type LightThemePalette = "warm-paper" | "cream-green" | "ink-red" | "saas-analytics-dashboard";
@@ -12,6 +13,7 @@ export type ViewMode = "standard" | "compact";
 export type ExternalTerminalMode = "internal" | "external" | "vscode" | "explorer";
 export type GitPanelSide = "right" | "left";
 export type GitPanelActiveTab = "changes" | "allFiles" | "timeline";
+export type SidebarSessionSource = "all" | HistorySource;
 export type ShortcutAction = "newTerminal" | "closeTerminal" | "nextTab" | "prevTab" | "commandPalette" | "splitTerminal" | "newProjectTerminal";
 export type KeyboardShortcutMap = Record<ShortcutAction, string>;
 
@@ -35,6 +37,8 @@ interface Settings {
   terminalThemeName: string;
   sidebarDensity: SidebarDensity;
   viewMode: ViewMode;
+  /** 侧边栏近期对话的数据源（默认 claude）。 */
+  sidebarSessionSource: SidebarSessionSource;
   keyboardShortcuts: KeyboardShortcutMap;
 }
 
@@ -67,6 +71,7 @@ const DEFAULTS: Settings = {
   terminalThemeName: "auto",
   sidebarDensity: "comfortable",
   viewMode: "standard",
+  sidebarSessionSource: "claude",
   keyboardShortcuts: {
     newTerminal: "Ctrl+Shift+`",
     closeTerminal: "Ctrl+W",

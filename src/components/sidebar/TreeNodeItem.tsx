@@ -5,7 +5,8 @@ import { CSS } from "@dnd-kit/utilities";
 import type { TreeNode as TNode } from "../../lib/types";
 import type { SessionStatus } from "../../stores/terminalStore";
 import { useTreeActions } from "./TreeContext";
-import { Folder, FolderPlus, Terminal, Pencil, Trash2, Play, ChevronRight, Plus, AlertTriangle, Copy } from "../icons";
+import { ProjectSessions } from "./ProjectSessions";
+import { Folder, FolderPlus, Pencil, Trash2, Play, ChevronRight, Plus, AlertTriangle, Copy } from "../icons";
 
 const STATUS_COLORS: Record<SessionStatus, string> = {
   running: "#9ece6a",
@@ -67,9 +68,12 @@ export function TreeNodeItem({ node, depth, density, focusedNodeKey, onFocusNode
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: itemId });
   const sortableStyle = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.5 : 1 };
   const compact = density === "compact";
-  const indentBase = compact ? 6 : 8;
+  const indentBase = compact ? 4 : 6;
   const indentStep = compact ? 14 : 16;
   const paddingLeft = indentBase + depth * indentStep;
+  // 会话行缩进：项目名起始位置（拖拽手柄 8 + 展开按钮 22 + 间隙）+ 额外缩进偏移，
+  // 保证会话行永远在项目名右侧，形成清晰层级。
+  const sessionIndent = paddingLeft + (compact ? 46 : 50);
 
   if (node.type === "project") {
     const p = node.project;
@@ -78,6 +82,13 @@ export function TreeNodeItem({ node, depth, density, focusedNodeKey, onFocusNode
     const isMultiSelected = actions.selectedProjectIds.has(p.id);
     const status = actions.getProjectStatus(p.id);
     const pathInvalid = actions.isPathInvalid(p.id);
+    // 近两天有会话的项目默认展开；近两天无会话的项目默认折叠（除非用户手动展开）。
+    const isRecent = actions.recentProjectIds.has(p.id);
+    const sessionsOpen = isRecent
+      ? !actions.collapsedSessionProjectIds.has(p.id)
+      : actions.expandedSessionProjectIds.has(p.id);
+    const projectSessions = actions.projectSessions[p.id] ?? [];
+    const sessionLoading = actions.sessionLoading[p.id] === true;
 
     return (
       <div
@@ -106,19 +117,28 @@ export function TreeNodeItem({ node, depth, density, focusedNodeKey, onFocusNode
           <span className="ui-tree-drag-handle shrink-0 opacity-0 group-hover/item:opacity-40 hover:!opacity-100 cursor-grab active:cursor-grabbing" {...listeners}>
             <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><circle cx="2" cy="2" r="1.2"/><circle cx="6" cy="2" r="1.2"/><circle cx="2" cy="7" r="1.2"/><circle cx="6" cy="7" r="1.2"/><circle cx="2" cy="12" r="1.2"/><circle cx="6" cy="12" r="1.2"/></svg>
           </span>
-          <span className="ui-tree-leading-icon">
-            {status ? (
+          <button
+            onClick={(e) => { e.stopPropagation(); actions.onToggleProjectSessions(p.id); }}
+            className="ui-tree-leading-icon ui-tree-expand-toggle relative inline-flex shrink-0 items-center justify-center rounded"
+            title={sessionsOpen ? "收起近期对话" : "展开近期对话"}
+            aria-label={sessionsOpen ? "收起近期对话" : "展开近期对话"}
+            aria-expanded={sessionsOpen}
+          >
+            <ChevronRight
+              size={12}
+              strokeWidth={2}
+              style={{ transition: "transform 150ms", transform: sessionsOpen ? "rotate(90deg)" : "rotate(0)" }}
+            />
+            {status && (
               <span
-                className="ui-tree-status-dot inline-block h-2.5 w-2.5 rounded-full"
+                className="ui-tree-status-dot absolute -right-0.5 -top-0.5 inline-block h-2 w-2 rounded-full"
                 style={{ backgroundColor: STATUS_COLORS[status], color: STATUS_COLORS[status] }}
                 role="status"
                 aria-label={`Project ${status}`}
                 title={status}
               />
-            ) : (
-              <Terminal size={14} strokeWidth={1.5} />
             )}
-          </span>
+          </button>
           <span className="flex min-w-0 flex-1 items-center gap-1.5">
             <span className="block truncate font-medium">{p.name}</span>
             {p.cli_tool && (
@@ -151,6 +171,21 @@ export function TreeNodeItem({ node, depth, density, focusedNodeKey, onFocusNode
             </button>
           </span>
         </div>
+
+        {projectSessions.length > 0 && (
+          <div className="tree-collapse" data-open={sessionsOpen ? "true" : "false"}>
+            <div className="tree-collapse-inner" role="group">
+              <ProjectSessions
+                sessions={projectSessions}
+                source={actions.sessionSource}
+                loading={sessionLoading}
+                density={density}
+                indent={sessionIndent}
+                onOpenSession={(session) => actions.onOpenSession(p, session)}
+              />
+            </div>
+          </div>
+        )}
       </div>
     );
   }

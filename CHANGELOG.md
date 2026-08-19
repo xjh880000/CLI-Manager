@@ -1,6 +1,19 @@
 # Changelog
 ## [Unreleased]
 
+### 新增：侧边栏项目「近期对话」（参考 dsh 侧边栏工作区）
+
+- **项目节点内嵌近期对话折叠区**：每个项目节点左侧复用**状态图标位置作为展开/收起按钮**（右箭头 ▸ 旋转 90° 表示展开，运行状态点叠加在按钮右上角，点击即可展开/折叠，即使显示绿色圆圈也能点击展开），再点会话直接打开历史会话详情（复用历史工作区）
+- **默认展开 3 条（仅近两天活跃项目）**：**只有近两天内有会话的项目**默认直接展示最近 3 条对话，无需点击即可看到"刚才聊了啥"；近两天无会话的项目默认折叠，避免侧边栏被大量展开挤爆；超过 3 条显示「展开 N 条」；展开/折叠状态持久化（localStorage）
+- **时间在右侧**：会话行左侧为标题（截断），右侧为相对时间（刚刚/5分钟/3小时/2天），符合 dsh 排版
+- **数据源可切换**：侧边栏标题栏新增数据源下拉（Claude / Codex / 全部），**默认 Claude**（CLI-Manager 主要管理 claude/codex 终端）；切换即时生效并持久化
+- **会话行信息**：紧凑相对时间 + 来源标记（全部模式下显示 C/X 徽标）+ hover 显示完整标题与绝对时间
+- **路径匹配**：Claude 用 project_key 编码匹配（`E:\E-Code\CLI-Manager` ↔ `e--e-code-cli-manager`）；Codex 用会话记录的工作目录 cwd 匹配
+- **点击会话 = 一键 resume（类似 dsh）**：点击任意历史会话，在项目目录打开对应 CLI 终端并**自动执行 resume**（Claude → `claude --resume <session_id>`，Codex → `codex resume <session_id>`），直接进入该会话历史，省去「cd 项目 → 启动 claude → /resume」的手动步骤
+- **修复 resume 终端转录保存警告**：PTY 会继承 Claude Code 的 `CLAUDE_CODE_CHILD_SESSION` 环境变量，导致在其中启动 claude 被识别为子会话、Transcript saving 关闭；已在 PTY 创建时显式移除该变量（`src-tauri/src/pty/manager.rs`）
+- **会话行缩进修复**：会话行缩进改为随项目层级动态计算（永远位于项目名右侧 10~12px），不再出现会话行比项目名更靠左的错位；项目名整体左移利用删除箭头后的空隙
+- **后端增强**：`history_list_sessions` / `history_get_session` 新增 `cwd` 字段（从 Codex `session_meta` 与 Claude 会话提取），供 Codex 会话精确关联项目
+
 ### 修复：Git 时间线跟随项目 & 实时同步 & 代码语法高亮 & 文件内容实时刷新
 
 - **Git 时间线只属于整个项目**：点击具体文件时不再清空时间线（之前点击文件会变"暂无提交记录"）；只有切换项目时才重置

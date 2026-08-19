@@ -22,6 +22,7 @@ struct SessionSummaryScan {
     first_user_message: Option<String>,
     first_message: Option<String>,
     branch: Option<String>,
+    cwd: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -39,6 +40,7 @@ struct CachedSessionComputation {
     title: String,
     message_count: usize,
     branch: Option<String>,
+    cwd: Option<String>,
     stats: SessionStatsScan,
 }
 
@@ -71,6 +73,7 @@ pub struct HistorySessionSummary {
     pub updated_at: i64,
     pub message_count: usize,
     pub branch: Option<String>,
+    pub cwd: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -85,6 +88,7 @@ pub struct HistorySessionDetail {
     pub updated_at: i64,
     pub message_count: usize,
     pub branch: Option<String>,
+    pub cwd: Option<String>,
     pub messages: Vec<HistoryMessage>,
 }
 
@@ -697,6 +701,7 @@ fn summary_from_computation(
         updated_at: computed.updated_at,
         message_count: computed.message_count,
         branch: computed.branch.clone(),
+        cwd: computed.cwd.clone(),
     }
 }
 
@@ -725,6 +730,7 @@ fn scan_session_computation(
         title,
         message_count: summary_scan.message_count,
         branch: summary_scan.branch,
+        cwd: summary_scan.cwd,
         stats,
     }
 }
@@ -773,6 +779,7 @@ fn build_session_detail(file_ref: &SessionFileRef) -> Result<HistorySessionDetai
     }
 
     let branch = read_branch_hint(&file_ref.path);
+    let cwd = read_cwd_hint(&file_ref.path);
     let session_id = file_ref
         .path
         .file_stem()
@@ -794,6 +801,7 @@ fn build_session_detail(file_ref: &SessionFileRef) -> Result<HistorySessionDetai
         updated_at,
         message_count,
         branch,
+        cwd,
         messages,
     })
 }
@@ -934,6 +942,7 @@ fn scan_session_summary(path: &Path) -> SessionSummaryScan {
                 first_user_message: None,
                 first_message: None,
                 branch: None,
+                cwd: None,
             }
         }
     };
@@ -942,6 +951,7 @@ fn scan_session_summary(path: &Path) -> SessionSummaryScan {
     let mut first_user_message = None;
     let mut first_message = None;
     let mut branch = None;
+    let mut cwd = None;
 
     for line in BufReader::new(file).lines().map_while(Result::ok) {
         let trimmed = line.trim();
@@ -954,6 +964,9 @@ fn scan_session_summary(path: &Path) -> SessionSummaryScan {
 
         if branch.is_none() {
             branch = extract_branch(&value);
+        }
+        if cwd.is_none() {
+            cwd = extract_cwd(&value);
         }
         if let Some(msg) = parse_message(&value) {
             message_count += 1;
@@ -971,6 +984,7 @@ fn scan_session_summary(path: &Path) -> SessionSummaryScan {
         first_user_message,
         first_message,
         branch,
+        cwd,
     }
 }
 
@@ -986,6 +1000,23 @@ fn read_branch_hint(path: &Path) -> Option<String> {
         };
         if let Some(branch) = extract_branch(&value) {
             return Some(branch);
+        }
+    }
+    None
+}
+
+fn read_cwd_hint(path: &Path) -> Option<String> {
+    let file = File::open(path).ok()?;
+    for line in BufReader::new(file).lines().map_while(Result::ok).take(200) {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        if let Some(cwd) = extract_cwd(&value) {
+            return Some(cwd);
         }
     }
     None
@@ -1404,6 +1435,31 @@ fn extract_branch(value: &Value) -> Option<String> {
         value
             .get("context")
             .and_then(|v| v.get("branch"))
+            .and_then(Value::as_str),
+    ];
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|v| !v.trim().is_empty())
+        .map(ToString::to_string)
+}
+
+/// 提取会话的工作目录 cwd。
+/// - Codex：`session_meta` 类型的 payload.cwd
+/// - Claude：顶层 `cwd` 字段，或 `context` 下的 `cwd`
+fn extract_cwd(value: &Value) -> Option<String> {
+    let candidates = [
+        // Codex: {"type":"session_meta","payload":{"cwd":"..."}}
+        value
+            .get("payload")
+            .and_then(|v| v.get("cwd"))
+            .and_then(Value::as_str),
+        // 顶层 cwd
+        value.get("cwd").and_then(Value::as_str),
+        // context.cwd
+        value
+            .get("context")
+            .and_then(|v| v.get("cwd"))
             .and_then(Value::as_str),
     ];
     candidates

@@ -1,9 +1,11 @@
-﻿import { useState, useEffect, useRef, useCallback, useMemo, type MouseEvent as ReactMouseEvent } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo, type MouseEvent as ReactMouseEvent } from "react";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { useProjectStore } from "../../stores/projectStore";
 import { useTerminalStore, type SessionStatus } from "../../stores/terminalStore";
 import { useSettingsStore } from "../../stores/settingsStore";
-import type { Project, TreeNode as TNode, Group } from "../../lib/types";
+import { useHistoryStore } from "../../stores/historyStore";
+import type { Project, TreeNode as TNode, Group, HistorySource, HistorySessionView } from "../../lib/types";
+import { sessionBelongsToProject } from "../../lib/projectKeyMatch";
 import { ConfigModal } from "../ConfigModal";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { SettingsModal } from "../SettingsModal";
@@ -103,6 +105,188 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
   const [showSettings, setShowSettings] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // —— 项目近期对话 ——
+  const historySessions = useHistoryStore((s) => s.sessions);
+  const historyLoading = useHistoryStore((s) => s.loadingSessions);
+  const sidebarSessionSource = useSettingsStore((s) => s.sidebarSessionSource);
+  // 折叠集合语义：默认空 = 所有项目都展开近期对话（默认显示 3 条）；
+  // 用户手动折叠的项目加入集合并持久化。
+  const [collapsedSessionProjectIds, setCollapsedSessionProjectIds] = useState<Set<string>>(
+    () => {
+      try {
+        const raw = localStorage.getItem("sidebar.collapsedSessionProjects");
+        return raw ? new Set<string>(JSON.parse(raw)) : new Set<string>();
+      } catch {
+        return new Set<string>();
+      }
+    }
+  );
+  // 近两天无会话、但用户手动展开的项目（默认折叠，展开后记入此集合持久化）。
+  const [expandedSessionProjectIds, setExpandedSessionProjectIds] = useState<Set<string>>(
+    () => {
+      try {
+        const raw = localStorage.getItem("sidebar.expandedSessionProjects");
+        return raw ? new Set<string>(JSON.parse(raw)) : new Set<string>();
+      } catch {
+        return new Set<string>();
+      }
+    }
+  );
+  const [sessionLoadTriggered, setSessionLoadTriggered] = useState(false);
+
+  // 首次需要会话数据时加载历史会话（懒加载，避免启动开销）。
+  // 侧边栏默认每个项目展示近期对话，因此挂载后即加载一次全量会话；
+  // 若 historyStore 的 sourceFilter 被历史工作区改成单一来源，先重置为 all 再加载。
+  useEffect(() => {
+    if (sessionLoadTriggered) return;
+    setSessionLoadTriggered(true);
+    void (async () => {
+      try {
+        const hs = useHistoryStore.getState();
+        if (hs.sourceFilter !== "all") {
+          await hs.setSourceFilter("all");
+        } else {
+          await hs.loadSessions();
+        }
+      } catch {
+        // ignore
+      }
+    })();
+  }, [sessionLoadTriggered]);
+
+  const persistCollapsedSessionProjects = useCallback(
+    (next: Set<string> | ((prev: Set<string>) => Set<string>)) => {
+      setCollapsedSessionProjectIds((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        try {
+          localStorage.setItem("sidebar.collapsedSessionProjects", JSON.stringify([...resolved]));
+        } catch {
+          // ignore
+        }
+        return resolved;
+      });
+    },
+    []
+  );
+
+  const persistExpandedSessionProjects = useCallback(
+    (next: Set<string> | ((prev: Set<string>) => Set<string>)) => {
+      setExpandedSessionProjectIds((prev) => {
+        const resolved = typeof next === "function" ? next(prev) : next;
+        try {
+          localStorage.setItem("sidebar.expandedSessionProjects", JSON.stringify([...resolved]));
+        } catch {
+          // ignore
+        }
+        return resolved;
+      });
+    },
+    []
+  );
+
+  // 每个项目关联的会话（按更新时间倒序），按当前数据源过滤
+  const projectSessionsByProject = useMemo(() => {
+    const map: Record<string, HistorySessionView[]> = {};
+    const source = sidebarSessionSource;
+    for (const project of projects) {
+      const matched = historySessions.filter(
+        (s) =>
+          (source === "all" || s.source === source) &&
+          sessionBelongsToProject(s.project_key, s.cwd, project.path)
+      );
+      // 按更新时间倒序
+      matched.sort((a, b) => b.updated_at - a.updated_at);
+      map[project.id] = matched;
+    }
+    return map;
+  }, [historySessions, projects, sidebarSessionSource]);
+
+  const sessionLoadingByProject = useMemo(() => {
+    const map: Record<string, boolean> = {};
+    for (const project of projects) {
+      map[project.id] = historyLoading;
+    }
+    return map;
+  }, [projects, historyLoading]);
+
+  // 近两天内有会话的项目 id 集合（用于「默认展开」判断）。
+  // 只有近两天活跃的项目默认展开近期对话，避免侧边栏被大量展开挤爆。
+  const recentProjectIds = useMemo(() => {
+    const set = new Set<string>();
+    const now = Date.now();
+    const windowMs = 48 * 3600 * 1000;
+    for (const project of projects) {
+      const sessions = projectSessionsByProject[project.id] ?? [];
+      if (sessions.some((s) => s.updated_at >= now - windowMs)) {
+        set.add(project.id);
+      }
+    }
+    return set;
+  }, [projects, projectSessionsByProject]);
+
+  // 切换某项目近期对话的展开/折叠。
+  // - 近两天有会话的项目：默认展开，点击后记入「折叠」集合
+  // - 近两天无会话的项目：默认折叠，点击后记入「展开」集合
+  const toggleProjectSessions = useCallback(
+    (projectId: string) => {
+      const isRecent = recentProjectIds.has(projectId);
+      if (isRecent) {
+        persistCollapsedSessionProjects((prev) => {
+          const next = new Set(prev);
+          if (next.has(projectId)) next.delete(projectId);
+          else next.add(projectId);
+          return next;
+        });
+      } else {
+        persistExpandedSessionProjects((prev) => {
+          const next = new Set(prev);
+          if (next.has(projectId)) next.delete(projectId);
+          else next.add(projectId);
+          return next;
+        });
+      }
+    },
+    [recentProjectIds, persistCollapsedSessionProjects, persistExpandedSessionProjects]
+  );
+
+  // 点击侧边栏历史会话：在项目目录打开对应 CLI 终端，并自动 resume 到该会话历史
+  // （省去「cd 项目 → 启动 claude → /resume」的手动步骤，类似 dsh 的打开会话）。
+  const handleOpenSession = useCallback(
+    (project: Project, session: HistorySessionView) => {
+      void (async () => {
+        try {
+          const resumeCmd =
+            session.source === "codex"
+              ? `codex resume ${session.session_id}`
+              : `claude --resume ${session.session_id}`;
+          const title = `${project.name} · ${session.source === "codex" ? "Codex" : "Claude"}`;
+          let envVars: Record<string, string> | undefined;
+          try {
+            const parsed = JSON.parse(project.env_vars ?? "");
+            if (typeof parsed === "object" && parsed !== null && Object.keys(parsed).length > 0) {
+              envVars = parsed;
+            }
+          } catch {
+            // ignore invalid env json
+          }
+          const shell = project.shell && project.shell !== "powershell" ? project.shell : undefined;
+          await createSession(project.id, project.path, title, resumeCmd, envVars, shell);
+          toast.success("已打开会话，正在恢复历史…");
+        } catch (err) {
+          toast.error("打开会话失败", { description: String(err) });
+        }
+      })();
+    },
+    [createSession]
+  );
+
+  const handleChangeSessionSource = useCallback(
+    (source: "all" | HistorySource) => {
+      void updateSetting("sidebarSessionSource", source);
+    },
+    [updateSetting]
+  );
 
   useEffect(() => {
     if (compactMode) {
@@ -576,6 +760,15 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
       getProjectStatus,
       isPathInvalid,
       onDragEnd: handleDragEnd,
+      sessionSource: sidebarSessionSource,
+      projectSessions: projectSessionsByProject,
+      sessionLoading: sessionLoadingByProject,
+      collapsedSessionProjectIds,
+      expandedSessionProjectIds,
+      recentProjectIds,
+      onToggleProjectSessions: toggleProjectSessions,
+      onOpenSession: handleOpenSession,
+      onChangeSessionSource: handleChangeSessionSource,
     }),
     [
       selectedId,
@@ -601,6 +794,15 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
       getProjectStatus,
       isPathInvalid,
       handleDragEnd,
+      sidebarSessionSource,
+      projectSessionsByProject,
+      sessionLoadingByProject,
+      collapsedSessionProjectIds,
+      expandedSessionProjectIds,
+      recentProjectIds,
+      toggleProjectSessions,
+      handleOpenSession,
+      handleChangeSessionSource,
     ]
   );
 
@@ -663,6 +865,8 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
           collapsed={compactMode ? false : sidebarCollapsed}
           density={sidebarDensity}
           onToggleCollapse={toggleSidebarCollapsed}
+          sessionSource={sidebarSessionSource}
+          onChangeSessionSource={handleChangeSessionSource}
           onCreateGroup={() => {
             ensureSidebarExpanded();
             setNewGroupParentId("__root__");
