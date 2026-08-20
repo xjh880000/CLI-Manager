@@ -23,6 +23,11 @@
   .ui-sidebar-shell[data-collapsed="true"] {
     width: 52px !important;
   }
+  /* 折叠窄条是 fixed 浮层（脱离文档流），给主内容留出 52px 左边距，
+     避免终端/底部面板内容被折叠侧边栏遮挡左侧一部分。 */
+  .ui-main-shell {
+    margin-left: 52px !important;
+  }
   /* 抽屉遮罩：盖住右侧内容，点击收起侧边栏（z 低于侧边栏、高于主内容） */
   .ui-sidebar-mask {
     display: block !important;

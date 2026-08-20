@@ -274,6 +274,13 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
           const shell = project.shell && project.shell !== "powershell" ? project.shell : undefined;
           await createSession(project.id, project.path, title, resumeCmd, envVars, shell);
           toast.success("已打开会话，正在恢复历史…");
+          // 移动端：打开会话后自动收起侧边栏，回全屏终端
+          // （此处 collapseSidebar 尚未声明，直接内联收起逻辑）
+          if (typeof window !== "undefined" && window.innerWidth <= 768) {
+            setSidebarCollapsed(true);
+            setSidebarWidth(SIDEBAR_COLLAPSED_WIDTH);
+            liveSidebarWidthRef.current = SIDEBAR_COLLAPSED_WIDTH;
+          }
         } catch (err) {
           toast.error("打开会话失败", { description: String(err) });
         }
@@ -618,6 +625,11 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
           }
         }
         break;
+    }
+
+    // 移动端（≤768px）：打开终端后自动收起侧边栏，终端立即全屏可见，不被侧边栏遮挡
+    if (typeof window !== "undefined" && window.innerWidth <= 768) {
+      collapseSidebar();
     }
   };
 
