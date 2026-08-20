@@ -3,7 +3,7 @@ import type { HistoryMessage, HistorySessionDetail, HistorySessionView } from ".
 import { EmptyState } from "../ui/EmptyState";
 import { MetaEditor } from "./MetaEditor";
 import { formatTime, highlightText, makeSessionLabel, roleBadge } from "./historyViewUtils";
-import type { RefObject } from "react";
+import { useEffect, type RefObject } from "react";
 
 interface SessionDetailPaneProps {
   activeView: HistorySessionView | null;
@@ -69,6 +69,23 @@ export function SessionDetailPane({
   onOpenList,
   onCloseHistory,
 }: SessionDetailPaneProps) {
+  // 滚轮加速：默认滚一格只挪一点，放大滚动距离（主流 Web App 做法，Ctrl/Cmd+滚轮缩放除外）
+  useEffect(() => {
+    const el = messageListRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.metaKey) return;
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy = e.deltaY * 48; // 行 → 像素
+      else if (e.deltaMode === 2) dy = e.deltaY * 40; // 页 → 像素
+      if (Math.abs(dy) < 1) return;
+      e.preventDefault();
+      el.scrollTop += dy * 2.5;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [messageListRef]);
+
   if (!activeView) {
     return (
       <div className="row-span-2 flex min-h-0 items-center justify-center">
@@ -158,7 +175,7 @@ export function SessionDetailPane({
         />
       </div>
 
-      <div ref={messageListRef} onScroll={onMessageListScroll} className="[grid-row:2] min-h-0 h-full overflow-x-hidden overflow-y-auto p-3 space-y-2.5">
+      <div ref={messageListRef} onScroll={onMessageListScroll} className="ui-history-message-list [grid-row:2] min-h-0 h-full overflow-x-hidden overflow-y-auto p-3 space-y-2.5">
         {loadingSessionDetail && <div className="text-xs text-text-muted">正在读取会话详情...</div>}
 
         {!loadingSessionDetail && activeSession?.messages.length === 0 && (

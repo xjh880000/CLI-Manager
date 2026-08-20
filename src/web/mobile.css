@@ -118,6 +118,18 @@
    手机上打开历史 = 全屏沉浸页（盖住主区 + 底部面板），
    左上角 X 关闭后立即回到完整终端视图。
    ============================================================ */
+/* 详情消息列表滚动优化（全端生效）：
+   - 触摸只响应垂直拖动（不被代码块横向滚动抢占），更跟手
+   - overscroll-behavior 防止滚动穿透到外层
+   - 桌面滚轮加速见 SessionDetailPane 内 wheel 监听（2.5x） */
+.ui-history-message-list {
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+}
+/* 代码块 pre 单独放开双向触摸：水平拖动看长行、垂直拖动滚动消息列表 */
+.ui-history-message-card pre {
+  touch-action: pan-x pan-y;
+}
 @media (max-width: 768px) {
   #history-workspace.ui-history-shell {
     position: fixed !important;
