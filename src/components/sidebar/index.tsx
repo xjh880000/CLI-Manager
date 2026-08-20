@@ -858,6 +858,7 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
         compactMode ? "min-w-0 flex-1" : "shrink-0"
       } ${sidebarResizing ? "transition-none" : "transition-[width] duration-150"}`}
       data-sidebar-density={sidebarDensity}
+      data-collapsed={compactMode ? false : sidebarCollapsed}
       style={{ width: compactMode ? "100%" : sidebarWidth }}
     >
       <div className="ui-sidebar-top">

@@ -472,7 +472,8 @@ export function GitPanel() {
 
   return (
     <div
-      className="relative flex flex-col border-border bg-bg-secondary h-full"
+      className="ui-git-panel relative flex flex-col border-border bg-bg-secondary h-full"
+      data-git-side={isLeftSide ? "left" : "right"}
       style={{
         width: `${gitPanelWidth}px`,
         flexShrink: 0,

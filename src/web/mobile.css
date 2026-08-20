@@ -1,0 +1,93 @@
+/* ============================================================
+   Web 模式移动端适配（手机/平板窄屏，≤768px）
+   桌面窗口与平板横屏（>768px）不受影响。
+   桌面专属控件（窗口按钮等）在 Web 下本就不渲染，这里只做布局降级。
+   ============================================================ */
+@media (max-width: 768px) {
+  /* 1) 顶栏瘦身：浏览器端无需 36px 标题栏，压扁省出终端空间 */
+  .window-titlebar {
+    height: 30px !important;
+  }
+
+  /* 2) 侧边栏：浮层化（脱离文档流），展开全宽、收起 52px 图标窄条。
+       收起态窄条保留「展开侧边栏」按钮作为入口，不占文档流。 */
+  .ui-sidebar-shell {
+    position: fixed !important;
+    top: 30px !important;
+    left: 0 !important;
+    bottom: 0 !important;
+    width: min(92vw, 360px) !important;
+    z-index: 45 !important;
+    box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5) !important;
+  }
+  .ui-sidebar-shell[data-collapsed="true"] {
+    width: 52px !important;
+  }
+
+  /* 3) Git 面板：右侧覆盖式浮层（终端始终全宽，面板盖在上面，点 X 关闭） */
+  [data-panel="main-terminal"] {
+    position: relative;
+  }
+  .ui-git-panel {
+    position: absolute !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    right: 0 !important;
+    left: auto !important;
+    width: min(94vw, 380px) !important;
+    z-index: 42 !important;
+    box-shadow: -8px 0 30px rgba(0, 0, 0, 0.4) !important;
+  }
+  .ui-git-panel[data-git-side="left"] {
+    left: 0 !important;
+    right: auto !important;
+    box-shadow: 8px 0 30px rgba(0, 0, 0, 0.4) !important;
+  }
+
+  /* 4) 弹窗宽度自适应（ConfigModal 等固定 420px 的） */
+  .fixed.inset-0 > form,
+  .fixed.inset-0 > div[role="dialog"] {
+    width: min(94vw, 420px) !important;
+    max-width: 94vw !important;
+  }
+
+  /* 5) 终端工具栏精简：窄屏只保留图标，腾空间给标签 */
+  .ui-terminal-actions .ui-toolbar-button span {
+    display: none;
+  }
+  .ui-terminal-actions .ui-toolbar-button {
+    padding-left: 8px !important;
+    padding-right: 8px !important;
+  }
+  .ui-terminal-actions .ui-primary-action {
+    gap: 0 !important;
+  }
+
+  /* 6) 命令面板顶部留白减少，让输入框靠近上方 */
+  .fixed.inset-0.pt-\[15vh\] {
+    padding-top: 8vh !important;
+  }
+
+  /* 7) 历史工作区 / 底部面板：避免内部横向溢出 */
+  .ui-history-workspace {
+    min-width: 0 !important;
+  }
+
+  /* 8) 锁定 body 滚动：App 内部自行滚动，避免双滚动条 */
+  body {
+    overflow: hidden !important;
+    overscroll-behavior: none;
+  }
+
+  /* 9) 底部安全区（iPhone 横条等） */
+  .ui-workspace-shell {
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  /* 10) 通知提示居中显示，不遮挡右侧 */
+  .sonner-toaster {
+    left: 50% !important;
+    right: auto !important;
+    transform: translateX(-50%);
+  }
+}

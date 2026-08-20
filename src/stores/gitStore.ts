@@ -86,7 +86,8 @@ function buildFileTree(files: GitFileChange[]): FileTreeNode[] {
 }
 
 export const useGitStore = create<GitStore>((set) => ({
-  isOpen: true,
+  // 窄屏（手机）默认收起 Git 面板，避免覆盖式浮层挤掉终端；桌面保持默认展开
+  isOpen: typeof window !== "undefined" ? window.innerWidth > 768 : true,
   width: 320,
   branch: null,
   files: [],
