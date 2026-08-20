@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { Store } from "@tauri-apps/plugin-store";
-import { invoke } from "@tauri-apps/api/core";
+import { loadStore } from "../web/storeCompat";
+import { setDebugLogging } from "../lib/api";
 import { resolveAutoTerminalThemeId } from "../lib/terminalThemes";
 import type { HistorySource } from "../lib/types";
 
@@ -119,17 +119,17 @@ function migrateTerminalThemeName(value: unknown): string | undefined {
   return LEGACY_TERMINAL_THEME_MAP[value] ?? value;
 }
 
-let store: Store | null = null;
+let store: Awaited<ReturnType<typeof loadStore>> | null = null;
 async function getStore() {
   if (!store) {
-    store = await Store.load("settings.json", { autoSave: 100, defaults: {} });
+    store = await loadStore("settings.json", { autoSave: 100, defaults: {} });
   }
   return store;
 }
 
 async function applyDebugMode(enabled: boolean) {
   try {
-    await invoke("set_debug_logging", { enabled });
+    await setDebugLogging(enabled);
   } catch (err) {
     console.warn("Failed to set debug logging:", err);
   }

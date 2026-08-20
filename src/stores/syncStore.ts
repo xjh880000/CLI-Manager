@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { Store } from "@tauri-apps/plugin-store";
-import { invoke } from "@tauri-apps/api/core";
+import { loadStore } from "../web/storeCompat";
+import { syncTestConnection, syncUpload, syncDownload } from "../lib/api";
 import { getDb } from "../lib/db";
 import { useProjectStore } from "./projectStore";
 
@@ -55,10 +55,10 @@ interface SyncStore {
   clearConflict: () => void;
 }
 
-let store: Store | null = null;
+let store: Awaited<ReturnType<typeof loadStore>> | null = null;
 async function getStore() {
   if (!store) {
-    store = await Store.load("sync-config.json", { autoSave: 100, defaults: {} });
+    store = await loadStore("sync-config.json", { autoSave: 100, defaults: {} });
   }
   return store;
 }
@@ -122,10 +122,7 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
   },
 
   testConnection: async (url, username, password) => {
-    const result = await invoke<{ success: boolean; message: string }>("sync_test_connection", {
-      config: { url, username, password },
-    });
-    return result;
+    return syncTestConnection({ url, username, password });
   },
 
   upload: async () => {
@@ -165,10 +162,7 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
         },
       };
 
-      await invoke("sync_upload", {
-        config: { url: webdavUrl, username: webdavUsername, password },
-        data: syncData,
-      });
+      await syncUpload({ url: webdavUrl, username: webdavUsername, password }, syncData);
 
       const now = new Date().toISOString();
       await db.execute(
@@ -221,16 +215,11 @@ export const useSyncStore = create<SyncStore>((set, get) => ({
         },
       };
 
-      const result = await invoke<{
-        success: boolean;
-        has_conflict: boolean;
-        conflict_info: ConflictInfo | null;
-        data: SyncData | null;
-      }>("sync_download", {
-        config: { url: webdavUrl, username: webdavUsername, password },
+      const result = await syncDownload(
+        { url: webdavUrl, username: webdavUsername, password },
         localData,
-        force,
-      });
+        force
+      );
 
       if (result.has_conflict && result.conflict_info) {
         set({

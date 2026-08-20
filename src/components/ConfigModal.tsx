@@ -1,6 +1,6 @@
 ﻿import { useState, useRef, useEffect, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
+import { isTauri, checkPathsExist } from "../lib/api";
 import { useProjectStore } from "../stores/projectStore";
 import type { Project, Group } from "../lib/types";
 import { SHELL_OPTIONS } from "../lib/types";
@@ -73,6 +73,10 @@ export function ConfigModal({ project, cloneFrom, defaultGroupId, onClose }: Pro
   }, []);
 
   const handleBrowse = async () => {
+    if (!isTauri()) {
+      toast.info("Web 模式不支持系统目录选择，请手动输入路径");
+      return;
+    }
     const selected = await open({ directory: true, title: "选择项目目录" });
     if (selected) {
       setPath(selected);
@@ -85,7 +89,7 @@ export function ConfigModal({ project, cloneFrom, defaultGroupId, onClose }: Pro
 
   const validatePath = useCallback(async (rawPath: string) => {
     try {
-      const results = await invoke<boolean[]>("check_paths_exist", { paths: [rawPath] });
+      const results = await checkPathsExist([rawPath]);
       return Boolean(results[0]);
     } catch (err) {
       logError("Path validation failed in ConfigModal", { rawPath, err });

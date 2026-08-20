@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { toast } from "sonner";
+import { isTauri } from "./api";
 import { logError } from "./logger";
 
 export interface ExternalTab {
@@ -11,6 +12,10 @@ export interface ExternalTab {
 
 export async function openWindowsTerminal(tabs: ExternalTab[]) {
   if (!tabs.length) return;
+  if (!isTauri()) {
+    toast.info("Web 模式不支持打开系统终端，请在桌面应用中操作");
+    return;
+  }
   try {
     await invoke("open_windows_terminal", {
       tabs: tabs.map((t) => ({
@@ -34,6 +39,10 @@ export async function openWindowsTerminal(tabs: ExternalTab[]) {
 
 export async function openInVSCode(path: string) {
   if (!path) return;
+  if (!isTauri()) {
+    toast.info("Web 模式不支持打开 VSCode，请在桌面应用中操作");
+    return;
+  }
   try {
     await invoke("open_in_vscode", { path });
   } catch (err) {
@@ -50,6 +59,10 @@ export async function openInVSCode(path: string) {
 
 export async function openInExplorer(path: string) {
   if (!path) return;
+  if (!isTauri()) {
+    toast.info("Web 模式不支持打开资源管理器，请在桌面应用中操作");
+    return;
+  }
   try {
     await invoke("open_in_explorer", { path });
   } catch (err) {

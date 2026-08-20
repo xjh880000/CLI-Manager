@@ -1,5 +1,11 @@
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
+import {
+  historyListSessions,
+  historyGetSession,
+  historySearch,
+  historyListPrompts,
+  historyGetStats,
+} from "../lib/api";
 import { getDb } from "../lib/db";
 import { createPerfMarker } from "../lib/logger";
 import type {
@@ -482,11 +488,7 @@ export const useHistoryStore = create<HistoryStore>((set, get) => ({
     try {
       await get().ensureMetaTable();
       const source = normalizeSourceFilter(get().sourceFilter);
-      const summariesRaw = await invoke<unknown[]>("history_list_sessions", {
-        source,
-        query: null,
-        limit: DEFAULT_SESSION_LIMIT,
-      });
+      const summariesRaw = await historyListSessions(source, null, DEFAULT_SESSION_LIMIT);
       const summaries = (summariesRaw ?? []).map((item) => normalizeSummary(item));
       const metaMap = await readMetaMap();
       const sessions = applyMeta(summaries, metaMap);
@@ -523,11 +525,11 @@ export const useHistoryStore = create<HistoryStore>((set, get) => ({
     }
     set({ activeSessionKey: sessionKey, loadingSessionDetail: true, focusedMessageIndex: null });
     try {
-      const detailRaw = await invoke<unknown>("history_get_session", {
-        filePath: target.file_path,
-        source: target.source,
-        projectKey: target.project_key,
-      });
+      const detailRaw = await historyGetSession(
+        target.file_path,
+        target.source,
+        target.project_key
+      );
       const detail = normalizeDetail(detailRaw);
       set({ activeSession: detail });
     } finally {
@@ -553,11 +555,7 @@ export const useHistoryStore = create<HistoryStore>((set, get) => ({
     set({ searching: true });
     try {
       const source = normalizeSourceFilter(get().sourceFilter);
-      const hitsRaw = await invoke<unknown[]>("history_search", {
-        query: normalized,
-        source,
-        limit: DEFAULT_SEARCH_LIMIT,
-      });
+      const hitsRaw = await historySearch(normalized, source, DEFAULT_SEARCH_LIMIT);
       const hits = (hitsRaw ?? []).map((item) => normalizeHit(item));
       set({ searchHits: hits });
     } finally {
@@ -576,7 +574,7 @@ export const useHistoryStore = create<HistoryStore>((set, get) => ({
       const session = sessionKey
         ? get().sessions.find((item) => item.sessionKey === sessionKey) ?? null
         : null;
-      const promptsRaw = await invoke<unknown[]>("history_list_prompts", {
+      const promptsRaw = await historyListPrompts({
         scope,
         source,
         query: query?.trim() || null,
@@ -627,11 +625,7 @@ export const useHistoryStore = create<HistoryStore>((set, get) => ({
     set({ loadingStats: true, statsError: null });
     try {
       const source = normalizeSourceFilter(sourceFilter);
-      const statsRaw = await invoke<unknown>("history_get_stats", {
-        source,
-        projectKey,
-        rangeDays,
-      });
+      const statsRaw = await historyGetStats(source, projectKey, rangeDays);
       const payload = normalizeStats(statsRaw);
       const cachedAt = Date.now();
       statsCache.set(cacheKey, {

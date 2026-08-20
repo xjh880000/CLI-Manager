@@ -1,8 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { terminalWrite, terminalResize, onPtyOutput } from "../lib/api";
 import { getTerminalTheme, getTerminalBackground } from "../lib/terminalThemes";
 import { useCommandHistoryStore } from "../stores/commandHistoryStore";
 import { useTerminalStore } from "../stores/terminalStore";
@@ -139,7 +138,7 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
         e.preventDefault();
         navigator.clipboard.readText().then((text) => {
           if (text) {
-            invoke("pty_write", { sessionId, data: text }).catch((err) => reportPtyWriteError("paste", err));
+            terminalWrite(sessionId, text).catch((err) => reportPtyWriteError("paste", err));
             inputBuffer.current += text;
           }
         }).catch((err) => {
@@ -155,7 +154,7 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     const getProjectId = () => useTerminalStore.getState().sessions.find((s) => s.id === sessionId)?.projectId ?? null;
 
     terminal.onData((data) => {
-      invoke("pty_write", { sessionId, data }).catch((err) => reportPtyWriteError("onData", err));
+      terminalWrite(sessionId, data).catch((err) => reportPtyWriteError("onData", err));
 
       if (data === "\r") {
         const cmd = inputBuffer.current;
@@ -175,7 +174,7 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
 
     // Sync resize to PTY
     terminal.onResize(({ cols, rows }) => {
-      invoke("pty_resize", { sessionId, cols, rows }).catch((err) => {
+      terminalResize(sessionId, cols, rows).catch((err) => {
         logError("PTY resize failed in XTermTerminal", { sessionId, cols, rows, err });
       });
     });
@@ -193,13 +192,13 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
       terminal.write(combined);
     };
 
-    let unlisten: UnlistenFn | null = null;
+    let unlisten: (() => void) | null = null;
     let disposed = false;
-    listen<string>(`pty-output-${sessionId}`, (event) => {
+    onPtyOutput(sessionId, (base64) => {
       // StrictMode: cleanup may have run before listen resolved — skip stale events
       if (disposed) return;
       // Decode Base64 to Uint8Array, then decode UTF-8 for xterm.js
-      const binaryString = atob(event.payload);
+      const binaryString = atob(base64);
       const bytes = Uint8Array.from(binaryString, (c) => c.charCodeAt(0));
       const text = new TextDecoder("utf-8").decode(bytes);
 
@@ -248,7 +247,7 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     // Initial resize sync
     const dims = fitAddon.proposeDimensions();
     if (dims) {
-      invoke("pty_resize", { sessionId, cols: dims.cols, rows: dims.rows }).catch((err) => {
+      terminalResize(sessionId, dims.cols, dims.rows).catch((err) => {
         logError("Initial PTY resize failed in XTermTerminal", { sessionId, dims, err });
       });
     }

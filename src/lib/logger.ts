@@ -1,4 +1,10 @@
-import { attachConsole, error, info, warn } from "@tauri-apps/plugin-log";
+import {
+  attachConsole,
+  error as tauriError,
+  info as tauriInfo,
+  warn as tauriWarn,
+} from "@tauri-apps/plugin-log";
+import { isTauri } from "./api";
 
 let initialized = false;
 
@@ -65,24 +71,37 @@ function formatArg(arg: unknown): string {
 export async function initLogging() {
   if (initialized) return;
   initialized = true;
+  if (!isTauri()) return; // Web 模式无 Tauri 日志插件，走 console
   try {
     await attachConsole();
   } catch (err) {
     console.warn("Failed to attach Tauri console logger:", err);
   }
-  void info("Logger initialized");
+  void tauriInfo("Logger initialized");
 }
 
 export function logInfo(message: string, data?: unknown) {
-  void info(data ? `${message} ${formatArg(data)}` : message);
+  if (!isTauri()) {
+    console.info(data ? `${message} ${formatArg(data)}` : message);
+    return;
+  }
+  void tauriInfo(data ? `${message} ${formatArg(data)}` : message);
 }
 
 export function logWarn(message: string, data?: unknown) {
-  void warn(data ? `${message} ${formatArg(data)}` : message);
+  if (!isTauri()) {
+    console.warn(data ? `${message} ${formatArg(data)}` : message);
+    return;
+  }
+  void tauriWarn(data ? `${message} ${formatArg(data)}` : message);
 }
 
 export function logError(message: string, data?: unknown) {
-  void error(data ? `${message} ${formatArg(data)}` : message);
+  if (!isTauri()) {
+    console.error(data ? `${message} ${formatArg(data)}` : message);
+    return;
+  }
+  void tauriError(data ? `${message} ${formatArg(data)}` : message);
 }
 
 function nowMs(): number {

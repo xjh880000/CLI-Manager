@@ -1,6 +1,39 @@
 # Changelog
 ## [Unreleased]
 
+### 新增：Web 模式 Phase 2（全功能收敛，Web 与 exe 同一套 UI）
+
+- **Web 复用完整 App**：浏览器访问 17999 渲染与桌面完全相同的完整界面（侧边栏/终端标签/历史/统计/Git 面板/文件树/设置全部可用），不再用 Phase 1 的精简 WebApp；桌面专属能力（窗口控制、系统对话框、外部终端、系统剪贴板）在 Web 下自动降级提示
+- **SQLite SQL 代理（核心）**：`src/lib/db.ts` 统一接口，Web 下 `execute/select` 走后端 `/api/db/execute|select`（rest.rs 把 `$N` 占位符转 rusqlite `?N`，5 个 store 零改动），桌面走 tauri-plugin-sql 行为不变
+- **plugin-store 兼容层** `src/web/storeCompat.ts`：settings/session/sync 三个 store 的 `Store.load` 在 Web 下落到 localStorage，桌面走真实 plugin-store，UI 状态（主题/侧栏/会话/同步配置）跨端持久化
+- **api.ts 补全全部命令双模式**：check-paths-exist、set-debug-logging、git（status/init/diff/file-log）、文件树（list/read/write/create/delete/rename/copy/move/sqlite）、history 5 命令、sync（test/upload/download）、get-app-version；桌面 invoke / Web REST 自动分流
+- **后端 REST 路由补齐**：`/api/db/*`、`/api/fs/*`、`/api/git/*`、`/api/file-tree/*`、`/api/history/*`、`/api/sync/*`、`/api/version`、`/api/logging/set-debug`，全部复用现有纯函数命令，复用同一 cli-manager.db（Web 与桌面数据互通）
+- **修复 db_select 响应格式**：SQL 代理 select 返回干净的 `[...]` 数组（此前误包 `{"Ok":[...]}`）；execute 返回 `{"rowsAffected":N}`
+- **降级清单**：`open_windows_terminal`/`open_in_vscode`/`open_in_explorer`（Web 提示去桌面操作）、plugin-dialog 目录选择（提示手动输入路径）、plugin-opener（改 `window.open`）、系统剪贴板读文件（Web 返回空）、窗口控制按钮（Web 隐藏）、tauri 日志插件（Web 回退 console）
+
+### 新增：Web 模式（Phase 1 终端闭环，dsh web 同款）
+
+- **双模式共存**：同一套前端 + 同一 Rust 核心，运行时自动切换传输层。桌面（Tauri）走 invoke/事件，浏览器走 REST/WebSocket，桌面行为完全不变
+- **Web 服务**：启动时内嵌 axum 服务器，固定端口 **17999**，默认绑定 127.0.0.1，`CLI_MANAGER_WEB_HOST=0.0.0.0` 开启局域网；启动日志打印地址 + 随机访问令牌
+- **认证**：静态登录页（token 输入 → cookie，30 天免登）；无 token / 错 token 访问返回登录页；REST 与 WebSocket 均校验（cookie 或 `?token=`）
+- **Web 终端闭环**：浏览器/手机访问后显示项目列表（只读）→ 点项目在对应目录开终端（xterm.js + WebSocket 输出流 + REST 输入），支持多终端标签、关闭、退出登录；项目配置了启动命令则自动执行
+- **API 抽象层** `src/lib/api.ts`：`isTauri()` 检测 + terminal 系列（create/write/resize/close/status）与事件监听（output/status）统一封装，桌面/Web 共用一套代码
+- **前端分流**：`main.tsx` 按 `isTauri()` 渲染完整 App 或精简 WebApp（`src/web/`）
+- **移动端适配**：窄屏（≤720px）项目列表自动折叠为左侧浮层，优先全屏终端
+
+### 变更：Web 认证从随机 token 改为固定密码（dsh 同款）
+
+- **固定密码 `weilai14`**：默认访问密码为 `weilai14`（与 dsh 一致），可用环境变量 `CLI_MANAGER_WEB_PASSWORD` 覆盖；启动日志打印 `访问密码：xxx`（不再生成随机 token）
+- **登录页改为密码登录**：提交时先 `POST /api/login` 校验，密码正确才写入 cookie（`cli_manager_password`）并跳转，错误直接提示「密码错误」，不会像旧 token 方案那样存错值卡在登录页
+- **cookie 30 天免登**，退出登录清除 cookie；WebSocket 支持 `?password=` 认证
+- **移除 `rand` 依赖**（不再需要随机 token）
+
+### 修复：PTY 会话退出检测（Windows ConPTY 读端不返回 EOF）
+
+- **根因**：portable-pty 内部用无名管道作为 ConPTY 输出端，子进程自然退出（如输入 `exit`）后 conhost 不会关闭写端，`reader.read()` 永远等不到 EOF，会话状态卡在 `running`
+- **修复**：每个会话新增 watchdog 线程轮询 `child.try_wait()`，检测到进程退出即移除 session（drop master → ClosePseudoConsole → 唤醒读线程走正常退出流程）；状态/退出码正确更新，WebSocket 正常收到 `type=status` 消息
+- **桌面端同样受益**：此前只有 `close()` 主动杀进程才能结束会话，现在输入 `exit` 也能正确标记退出
+
 ### 新增：侧边栏项目「近期对话」（参考 dsh 侧边栏工作区）
 
 - **项目节点内嵌近期对话折叠区**：每个项目节点左侧复用**状态图标位置作为展开/收起按钮**（右箭头 ▸ 旋转 90° 表示展开，运行状态点叠加在按钮右上角，点击即可展开/折叠，即使显示绿色圆圈也能点击展开），再点会话直接打开历史会话详情（复用历史工作区）

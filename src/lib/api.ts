@@ -1,0 +1,523 @@
+/**
+ * 双模式 API 抽象层（Tauri 桌面 / Web 浏览器 共用一套前端代码）。
+ * - 桌面（Tauri）：走 invoke / listen，行为与改造前完全一致。
+ * - Web：走 REST fetch / WebSocket（后端 axum 服务，端口 17999）。
+ * 通过 `isTauri()` 在运行时自动切换，业务代码不感知传输层差异。
+ */
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type {
+  GitStatusPayload,
+  GitDiffPayload,
+  GitFileLogPayload,
+  SqliteDbPayload,
+} from "./types";
+
+/** 是否运行在 Tauri 桌面环境（浏览器里没有 __TAURI_INTERNALS__）。 */
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export interface PtyStatusPayload {
+  status: string;
+  exit_code: number | null;
+}
+
+/** Web 模式 PTY WebSocket 协议消息（与后端 server.rs 保持一致）。 */
+export type PtyWsMessage =
+  | { type: "output"; data: string }
+  | { type: "status"; status: string; exit_code: number | null };
+
+// ---------- Web 模式 REST 辅助 ----------
+
+async function request<T>(path: string, method: "GET" | "POST", body?: unknown): Promise<T> {
+  const res = await fetch(path, {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const j = await res.json();
+      if (j?.error) detail = String(j.error);
+    } catch {
+      /* ignore non-json error body */
+    }
+    throw new Error(detail);
+  }
+  const text = await res.text();
+  if (!text) return undefined as T;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return text as unknown as T;
+  }
+}
+
+// ---------- Web 模式 PTY WebSocket 订阅管理 ----------
+// 每个 session 只维护一条 WS 连接，多个订阅者共享；最后一个退订时关闭。
+
+const wsBySession = new Map<string, { ws: WebSocket; subs: Set<(msg: PtyWsMessage) => void> }>();
+
+function wsUrl(sessionId: string): string {
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  return `${proto}://${location.host}/ws/pty/${sessionId}`;
+}
+
+function subscribePtyWeb(sessionId: string, cb: (msg: PtyWsMessage) => void): () => void {
+  let entry = wsBySession.get(sessionId);
+  if (!entry) {
+    const ws = new WebSocket(wsUrl(sessionId));
+    const subs = new Set<(msg: PtyWsMessage) => void>();
+    entry = { ws, subs };
+    wsBySession.set(sessionId, entry);
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as PtyWsMessage;
+        for (const s of [...subs]) s(msg);
+      } catch {
+        /* 忽略无法解析的消息 */
+      }
+    };
+    ws.onclose = () => {
+      // 连接关闭 → 会话已结束，通知仍在订阅的监听方
+      for (const s of [...subs]) s({ type: "status", status: "exited", exit_code: null });
+      if (wsBySession.get(sessionId)?.ws === ws) wsBySession.delete(sessionId);
+    };
+    ws.onerror = () => {
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+    };
+  }
+  entry.subs.add(cb);
+  return () => {
+    const e = wsBySession.get(sessionId);
+    if (!e) return;
+    e.subs.delete(cb);
+    if (e.subs.size === 0) {
+      e.ws.close();
+      wsBySession.delete(sessionId);
+    }
+  };
+}
+
+// ---------- 终端：创建 / 写入 / resize / 关闭 / 状态 ----------
+
+export interface TerminalCreateOptions {
+  cwd?: string | null;
+  envVars?: Record<string, string> | null;
+  shell?: string | null;
+}
+
+export async function terminalCreate(opts: TerminalCreateOptions): Promise<string> {
+  if (isTauri()) {
+    return invoke<string>("pty_create", {
+      cwd: opts.cwd ?? null,
+      envVars: opts.envVars ?? null,
+      shell: opts.shell ?? null,
+    });
+  }
+  const data = await request<{ session_id: string }>("/api/terminal/create", "POST", {
+    cwd: opts.cwd ?? null,
+    env_vars: opts.envVars ?? null,
+    shell: opts.shell ?? null,
+  });
+  return data.session_id;
+}
+
+export async function terminalWrite(sessionId: string, data: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("pty_write", { sessionId, data });
+    return;
+  }
+  await request("/api/terminal/write", "POST", { session_id: sessionId, data });
+}
+
+export async function terminalResize(sessionId: string, cols: number, rows: number): Promise<void> {
+  if (isTauri()) {
+    await invoke("pty_resize", { sessionId, cols, rows });
+    return;
+  }
+  await request("/api/terminal/resize", "POST", { session_id: sessionId, cols, rows });
+}
+
+export async function terminalClose(sessionId: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("pty_close", { sessionId });
+    return;
+  }
+  await request("/api/terminal/close", "POST", { session_id: sessionId });
+}
+
+export async function terminalStatus(): Promise<Record<string, PtyStatusPayload>> {
+  if (isTauri()) {
+    return invoke<Record<string, PtyStatusPayload>>("pty_status");
+  }
+  return request<Record<string, PtyStatusPayload>>("/api/terminal/status", "GET");
+}
+
+// ---------- 事件监听：输出 / 状态 ----------
+
+/** 监听 PTY 输出（base64 块，需自行解码为字节）。返回退订函数。 */
+export async function onPtyOutput(
+  sessionId: string,
+  cb: (base64: string) => void
+): Promise<() => void> {
+  if (isTauri()) {
+    return await listen<string>(`pty-output-${sessionId}`, (e) => cb(e.payload));
+  }
+  return subscribePtyWeb(sessionId, (msg) => {
+    if (msg.type === "output") cb(msg.data);
+  });
+}
+
+/** 监听 PTY 会话状态。返回退订函数。 */
+export async function onPtyStatus(
+  sessionId: string,
+  cb: (payload: PtyStatusPayload) => void
+): Promise<() => void> {
+  if (isTauri()) {
+    return await listen<PtyStatusPayload>(`pty-status-${sessionId}`, (e) => cb(e.payload));
+  }
+  return subscribePtyWeb(sessionId, (msg) => {
+    if (msg.type === "status") cb({ status: msg.status, exit_code: msg.exit_code });
+  });
+}
+
+// =====================================================================
+// 通用命令双模式（invoke / REST）
+// =====================================================================
+
+// ---------- 文件/系统 ----------
+
+/** 检查一组路径是否存在。 */
+export async function checkPathsExist(paths: string[]): Promise<boolean[]> {
+  if (isTauri()) return invoke<boolean[]>("check_paths_exist", { paths });
+  return request<boolean[]>("/api/fs/check-paths-exist", "POST", { paths });
+}
+
+/** 设置调试日志开关。 */
+export async function setDebugLogging(enabled: boolean): Promise<void> {
+  if (isTauri()) {
+    await invoke("set_debug_logging", { enabled });
+    return;
+  }
+  await request("/api/logging/set-debug", "POST", { enabled });
+}
+
+// ---------- Git ----------
+
+export async function gitStatus(projectPath: string): Promise<GitStatusPayload> {
+  if (isTauri()) return invoke<GitStatusPayload>("git_status", { projectPath });
+  return request<GitStatusPayload>("/api/git/status", "POST", { project_path: projectPath });
+}
+
+export async function gitInit(projectPath: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("git_init", { projectPath });
+    return;
+  }
+  await request("/api/git/init", "POST", { project_path: projectPath });
+}
+
+export async function gitDiff(projectPath: string, filePath: string): Promise<GitDiffPayload> {
+  if (isTauri()) return invoke<GitDiffPayload>("git_diff", { projectPath, filePath });
+  return request<GitDiffPayload>("/api/git/diff", "POST", {
+    project_path: projectPath,
+    file_path: filePath,
+  });
+}
+
+export async function gitFileLog(
+  projectPath: string,
+  filePath: string | null,
+  maxCount?: number
+): Promise<GitFileLogPayload> {
+  if (isTauri()) {
+    return invoke<GitFileLogPayload>("git_file_log", {
+      projectPath,
+      filePath,
+      maxCount: maxCount ?? null,
+    });
+  }
+  return request<GitFileLogPayload>("/api/git/file-log", "POST", {
+    project_path: projectPath,
+    file_path: filePath,
+    max_count: maxCount,
+  });
+}
+
+// ---------- 文件树 ----------
+
+/** 文件树节点（与 store 内 FileTreeNode 同构，避免循环 import）。 */
+export interface FsTreeNode {
+  name: string;
+  path: string;
+  is_dir: boolean;
+  children: FsTreeNode[];
+  gitStatus?: string;
+  additions?: number;
+  deletions?: number;
+}
+
+export interface FsTreePayload {
+  name: string;
+  children: FsTreeNode[];
+}
+
+/** 文件内容读取结果（对应 Rust FileContentPayload）。 */
+export interface FileContentPayload {
+  path: string;
+  content: string;
+  size: number;
+  is_binary: boolean;
+  mime_type: string;
+}
+
+export async function listProjectFiles(projectPath: string): Promise<FsTreePayload> {
+  if (isTauri()) {
+    return invoke<FsTreePayload>("list_project_files", { projectPath });
+  }
+  return request<FsTreePayload>("/api/file-tree/list", "POST", { project_path: projectPath });
+}
+
+export async function readFileContent(filePath: string): Promise<FileContentPayload> {
+  if (isTauri()) return invoke<FileContentPayload>("read_file_content", { filePath });
+  return request<FileContentPayload>("/api/file-tree/read", "POST", { file_path: filePath });
+}
+
+export async function writeFileContent(filePath: string, content: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("write_file_content", { filePath, content });
+    return;
+  }
+  await request("/api/file-tree/write", "POST", { file_path: filePath, content });
+}
+
+export async function createFile(filePath: string, content?: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("create_file", { filePath, content: content || "" });
+    return;
+  }
+  await request("/api/file-tree/create-file", "POST", {
+    file_path: filePath,
+    content: content || "",
+  });
+}
+
+export async function createFolder(folderPath: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("create_folder", { folderPath });
+    return;
+  }
+  await request("/api/file-tree/create-folder", "POST", { folder_path: folderPath });
+}
+
+export async function deleteFile(filePath: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("delete_file", { filePath });
+    return;
+  }
+  await request("/api/file-tree/delete", "POST", { file_path: filePath });
+}
+
+export async function renameFile(oldPath: string, newPath: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("rename_file", { oldPath, newPath });
+    return;
+  }
+  await request("/api/file-tree/rename", "POST", { old_path: oldPath, new_path: newPath });
+}
+
+export async function copyFile(sourcePath: string, destPath: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("copy_file", { sourcePath, destPath });
+    return;
+  }
+  await request("/api/file-tree/copy", "POST", { source_path: sourcePath, dest_path: destPath });
+}
+
+export async function moveFile(sourcePath: string, destPath: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("move_file", { sourcePath, destPath });
+    return;
+  }
+  await request("/api/file-tree/move", "POST", { source_path: sourcePath, dest_path: destPath });
+}
+
+export async function readSqliteDb(filePath: string): Promise<SqliteDbPayload> {
+  if (isTauri()) return invoke<SqliteDbPayload>("read_sqlite_db", { filePath });
+  return request<SqliteDbPayload>("/api/file-tree/sqlite", "POST", { file_path: filePath });
+}
+
+/** 读取系统剪贴板中的文件路径列表。Web 模式无系统剪贴板访问，返回空数组。 */
+export async function getClipboardFiles(): Promise<string[]> {
+  if (isTauri()) return invoke<string[]>("get_clipboard_files");
+  return [];
+}
+
+// ---------- 同步 ----------
+
+export interface SyncConfigInput {
+  url: string;
+  username: string;
+  password: string;
+}
+
+export interface SyncData {
+  version: number;
+  device_id: string;
+  last_modified: string;
+  data: {
+    projects: Record<string, unknown>[];
+    groups: Record<string, unknown>[];
+    command_templates: Record<string, unknown>[];
+    settings: Record<string, unknown>;
+  };
+}
+
+export interface SyncConflictInfo {
+  local_modified: string;
+  remote_modified: string;
+  local_projects: number;
+  remote_projects: number;
+  local_groups: number;
+  remote_groups: number;
+  local_templates: number;
+  remote_templates: number;
+}
+
+export async function syncTestConnection(
+  config: SyncConfigInput
+): Promise<{ success: boolean; message: string }> {
+  if (isTauri()) {
+    return invoke<{ success: boolean; message: string }>("sync_test_connection", { config });
+  }
+  return request<{ success: boolean; message: string }>("/api/sync/test", "POST", config);
+}
+
+export async function syncUpload(config: SyncConfigInput, data: SyncData): Promise<void> {
+  if (isTauri()) {
+    await invoke("sync_upload", { config, data });
+    return;
+  }
+  await request("/api/sync/upload", "POST", { config, data });
+}
+
+export async function syncDownload(
+  config: SyncConfigInput,
+  localData: SyncData | null,
+  force: boolean
+): Promise<{
+  success: boolean;
+  has_conflict: boolean;
+  conflict_info: SyncConflictInfo | null;
+  data: SyncData | null;
+}> {
+  if (isTauri()) {
+    return invoke("sync_download", { config, localData, force });
+  }
+  return request("/api/sync/download", "POST", { config, local_data: localData, force });
+}
+
+// ---------- 历史（与 invoke 命令一一对应） ----------
+
+function withQuery(path: string, params: Record<string, unknown>): string {
+  const qs = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined && v !== null && v !== "") qs.set(k, String(v));
+  }
+  const s = qs.toString();
+  return s ? `${path}?${s}` : path;
+}
+
+export async function historyListSessions(
+  source: string | null,
+  query: string | null,
+  limit: number
+): Promise<unknown[]> {
+  if (isTauri()) {
+    return invoke<unknown[]>("history_list_sessions", { source, query, limit });
+  }
+  return request<unknown[]>(
+    withQuery("/api/history/sessions", { source, query, limit }),
+    "GET"
+  );
+}
+
+export async function historyGetSession(
+  filePath: string,
+  source: string,
+  projectKey: string
+): Promise<unknown> {
+  if (isTauri()) {
+    return invoke<unknown>("history_get_session", { filePath, source, projectKey });
+  }
+  return request<unknown>("/api/history/session", "POST", {
+    file_path: filePath,
+    source,
+    project_key: projectKey,
+  });
+}
+
+export async function historySearch(
+  query: string,
+  source: string | null,
+  limit: number
+): Promise<unknown[]> {
+  if (isTauri()) {
+    return invoke<unknown[]>("history_search", { query, source, limit });
+  }
+  return request<unknown[]>(withQuery("/api/history/search", { query, source, limit }), "GET");
+}
+
+export async function historyListPrompts(options: {
+  scope: string;
+  source: string | null;
+  query: string | null;
+  projectKey: string | null;
+  filePath: string | null;
+  limit: number;
+}): Promise<unknown[]> {
+  if (isTauri()) {
+    return invoke<unknown[]>("history_list_prompts", { ...options });
+  }
+  return request<unknown[]>(
+    withQuery("/api/history/prompts", {
+      scope: options.scope,
+      source: options.source,
+      query: options.query,
+      project_key: options.projectKey,
+      file_path: options.filePath,
+      limit: options.limit,
+    }),
+    "GET"
+  );
+}
+
+export async function historyGetStats(
+  source: string | null,
+  projectKey: string | null,
+  rangeDays: number
+): Promise<unknown> {
+  if (isTauri()) {
+    return invoke<unknown>("history_get_stats", { source, projectKey, rangeDays });
+  }
+  return request<unknown>(
+    withQuery("/api/history/stats", { source, project_key: projectKey, range_days: rangeDays }),
+    "GET"
+  );
+}
+
+// ---------- 版本 ----------
+
+export async function getAppVersion(): Promise<{ version: string; name: string }> {
+  if (isTauri()) {
+    return invoke<{ version: string; name: string }>("get_app_version");
+  }
+  return request<{ version: string; name: string }>("/api/version", "GET");
+}

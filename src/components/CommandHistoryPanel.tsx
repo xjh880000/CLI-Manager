@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect, useRef, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { terminalWrite } from "../lib/api";
 import { useCommandHistoryStore } from "../stores/commandHistoryStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { Clock, Search } from "./icons";
@@ -86,7 +86,7 @@ export function CommandHistoryPanel({ compact = false }: CommandHistoryPanelProp
       return;
     }
     try {
-      await invoke("pty_write", { sessionId: activeSessionId, data: command + "\r" });
+      await terminalWrite(activeSessionId, command + "\r");
       setOpen(false);
     } catch (err) {
       toast.error("重放命令失败", { description: String(err) });

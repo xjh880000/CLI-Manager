@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import { Store } from "@tauri-apps/plugin-store";
+import { loadStore } from "../web/storeCompat";
 import type { TerminalSession, PersistedSplit } from "../lib/types";
 
 interface SessionStore {
@@ -15,10 +15,10 @@ interface SessionStore {
   clear: () => Promise<void>;
 }
 
-let store: Store | null = null;
+let store: Awaited<ReturnType<typeof loadStore>> | null = null;
 async function getStore() {
   if (!store) {
-    store = await Store.load("sessions.json", { autoSave: 100, defaults: {} });
+    store = await loadStore("sessions.json", { autoSave: 100, defaults: {} });
   }
   return store;
 }

@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
 import { getDb } from "../lib/db";
+import { checkPathsExist } from "../lib/api";
 import type {
   Project, CreateProjectInput, UpdateProjectInput,
   Group, CreateGroupInput, TreeNode,
@@ -118,7 +118,7 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
     if (projects.length > 0) {
       try {
         const paths = projects.map((p) => p.path);
-        const results = await invoke<boolean[]>("check_paths_exist", { paths });
+        const results = await checkPathsExist(paths);
         const health: Record<string, boolean> = {};
         projects.forEach((p, i) => { health[p.id] = results[i]; });
         projectHealth = health;

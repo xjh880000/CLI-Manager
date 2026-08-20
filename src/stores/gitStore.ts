@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
-import type { GitFileChange, GitStatusPayload, GitDiffPayload, GitFileLogPayload, GitFileLogEntry, FileTreeNode } from "../lib/types";
+import { gitStatus, gitDiff, gitFileLog, gitInit } from "../lib/api";
+import type { GitFileChange, GitFileLogEntry, FileTreeNode } from "../lib/types";
 import { useFileTreeStore } from "./fileTreeStore";
 
 interface GitStore {
@@ -111,7 +111,7 @@ export const useGitStore = create<GitStore>((set) => ({
     set({ currentProjectPath: projectPath });
     try {
       console.log("[GitStore] loadStatus calling backend:", projectPath);
-      const payload = await invoke<GitStatusPayload>("git_status", { projectPath });
+      const payload = await gitStatus(projectPath);
       // 如果期间有更新的请求，丢弃这个过期响应
       if (seq !== _gitRequestSeq) {
         console.log("[GitStore] ignoring stale response for:", projectPath);
@@ -134,10 +134,7 @@ export const useGitStore = create<GitStore>((set) => ({
   loadDiff: async (projectPath: string, filePath: string) => {
     set({ diffLoading: true, selectedFile: filePath, diff: null });
     try {
-      const payload = await invoke<GitDiffPayload>("git_diff", {
-        projectPath,
-        filePath,
-      });
+      const payload = await gitDiff(projectPath, filePath);
       set({ diff: payload.diff, diffLoading: false });
     } catch (err) {
       console.error("git_diff failed:", err);
@@ -152,11 +149,7 @@ export const useGitStore = create<GitStore>((set) => ({
       set({ timelineLoading: true, timelineFile: filePath ?? null, timeline: [] });
     }
     try {
-      const payload = await invoke<GitFileLogPayload>("git_file_log", {
-        projectPath,
-        filePath: filePath ?? null,
-        maxCount: 50,
-      });
+      const payload = await gitFileLog(projectPath, filePath ?? null, 50);
       if (seq !== _timelineRequestSeq) return; // 过期响应丢弃
       set({ timeline: payload.entries, timelineLoading: false });
     } catch (err) {
@@ -244,7 +237,7 @@ export const useGitStore = create<GitStore>((set) => ({
 
   initGit: async (projectPath: string) => {
     try {
-      await invoke("git_init", { projectPath });
+      await gitInit(projectPath);
       // 初始化成功后刷新状态
       await useGitStore.getState().loadStatus(projectPath);
       await useFileTreeStore.getState().loadTree(projectPath);

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { getAppVersion } from "../lib/api";
 import { create } from "zustand";
 
 export interface UpdateInfo {
@@ -32,7 +32,7 @@ export const useUpdateStore = create<UpdateState>((set, get) => ({
 
   fetchVersion: async () => {
     try {
-      const result = await invoke<{ version: string; name: string }>("get_app_version");
+      const result = await getAppVersion();
       set({ currentVersion: result.version });
     } catch (e) {
       console.error("Failed to fetch version:", e);

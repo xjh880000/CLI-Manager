@@ -1,6 +1,6 @@
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { type UnlistenFn } from "@tauri-apps/api/event";
+import { terminalCreate, terminalWrite, terminalClose, onPtyStatus } from "../lib/api";
 import { toast } from "sonner";
 import type { TerminalSession, PersistedSplit, Project } from "../lib/types";
 import { logError } from "../lib/logger";
@@ -17,11 +17,6 @@ export interface SplitState {
   /** 额外的堆叠终端（按顺序往下排列），第0个是原有的 secondSessionId */
   stackIds?: string[];
   stackRatios?: number[];
-}
-
-interface PtyStatusPayload {
-  status: string;
-  exit_code: number | null;
 }
 
 interface TerminalStore {
@@ -97,7 +92,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
     let sessionId: string;
     try {
-      sessionId = await invoke<string>("pty_create", {
+      sessionId = await terminalCreate({
         cwd: cwd ?? null,
         envVars: envVars ?? null,
         shell: resolvedShell,
@@ -105,7 +100,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     } catch (err) {
       const description = String(err);
       toast.error("创建终端失败", { description });
-      logError("pty_create invoke failed", {
+      logError("terminalCreate failed", {
         projectId: projectId ?? null,
         cwd: cwd ?? null,
         shell: resolvedShell,
@@ -126,8 +121,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     // 确保 loaded 状态为 true
     set({ loaded: true });
 
-    const unlisten = await listen<PtyStatusPayload>(`pty-status-${sessionId}`, (event) => {
-      const status = event.payload.status as SessionStatus;
+    const unlisten = await onPtyStatus(sessionId, (payload) => {
+      const status = payload.status as SessionStatus;
       set((state) => ({
         sessionStatuses: { ...state.sessionStatuses, [sessionId]: status },
       }));
@@ -168,7 +163,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
     if (startupCmd) {
       setTimeout(() => {
-        invoke("pty_write", { sessionId, data: startupCmd + "\r" }).catch((err) => {
+        terminalWrite(sessionId, startupCmd + "\r").catch((err) => {
           toast.error("启动命令写入失败", { description: String(err) });
           logError("Failed to write startup command", { sessionId, startupCmd, err });
         });
@@ -185,16 +180,16 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     // 关闭堆叠的额外终端（从下往上关）
     for (const sid of stackIds) {
       get().statusListeners[sid]?.();
-      await invoke("pty_close", { sessionId: sid }).catch(() => {});
+      await terminalClose(sid).catch(() => {});
     }
 
     if (split) {
       get().statusListeners[split.secondSessionId]?.();
-      await invoke("pty_close", { sessionId: split.secondSessionId }).catch(() => {});
+      await terminalClose(split.secondSessionId).catch(() => {});
     }
 
     get().statusListeners[id]?.();
-    await invoke("pty_close", { sessionId: id });
+    await terminalClose(id);
 
     const remaining = get().sessions.filter((s) => s.id !== id);
     const newStatuses = { ...get().sessionStatuses };
@@ -262,7 +257,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
     let secondSessionId: string;
     try {
-      secondSessionId = await invoke<string>("pty_create", {
+      secondSessionId = await terminalCreate({
         cwd: cwd ?? null,
         envVars: null,
         shell: resolvedShell,
@@ -270,7 +265,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     } catch (err) {
       const description = String(err);
       toast.error("创建分屏终端失败", { description });
-      logError("pty_create invoke failed for split terminal", {
+      logError("terminalCreate failed for split terminal", {
         sessionId,
         cwd: cwd ?? null,
         shell: resolvedShell,
@@ -279,8 +274,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       throw err;
     }
 
-    const unlisten = await listen<PtyStatusPayload>(`pty-status-${secondSessionId}`, (event) => {
-      const status = event.payload.status as SessionStatus;
+    const unlisten = await onPtyStatus(secondSessionId, (payload) => {
+      const status = payload.status as SessionStatus;
       set((state) => ({
         sessionStatuses: { ...state.sessionStatuses, [secondSessionId]: status },
       }));
@@ -318,7 +313,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     if (!split) return;
 
     get().statusListeners[split.secondSessionId]?.();
-    await invoke("pty_close", { sessionId: split.secondSessionId }).catch(() => {});
+    await terminalClose(split.secondSessionId).catch(() => {});
 
     const newStatuses = { ...get().sessionStatuses };
     const newListeners = { ...get().statusListeners };
@@ -369,7 +364,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
     let newSid: string;
     try {
-      newSid = await invoke<string>("pty_create", {
+      newSid = await terminalCreate({
         cwd: cwd ?? null,
         envVars: null,
         shell: resolvedShell,
@@ -380,8 +375,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       return null;
     }
 
-    const unlisten = await listen<PtyStatusPayload>(`pty-status-${newSid}`, (event) => {
-      const status = event.payload.status as SessionStatus;
+    const unlisten = await onPtyStatus(newSid, (payload) => {
+      const status = payload.status as SessionStatus;
       set((state) => ({ sessionStatuses: { ...state.sessionStatuses, [newSid]: status } }));
     });
 
@@ -451,7 +446,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
       let newSessionId: string;
       try {
-        newSessionId = await invoke<string>("pty_create", {
+        newSessionId = await terminalCreate({
           cwd: ps.cwd ?? null,
           envVars: ps.envVars ?? null,
           shell: resolvedShell,
@@ -464,8 +459,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
       newIdMap[ps.id] = newSessionId;
 
-      const unlisten = await listen<PtyStatusPayload>(`pty-status-${newSessionId}`, (event) => {
-        const status = event.payload.status as SessionStatus;
+      const unlisten = await onPtyStatus(newSessionId, (payload) => {
+        const status = payload.status as SessionStatus;
         useTerminalStore.setState((state) => ({
           sessionStatuses: { ...state.sessionStatuses, [newSessionId]: status },
         }));
@@ -488,7 +483,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       // 执行启动命令
       if (ps.startupCmd) {
         setTimeout(() => {
-          invoke("pty_write", { sessionId: newSessionId, data: ps.startupCmd + "\r" }).catch((err) => {
+          terminalWrite(newSessionId, ps.startupCmd + "\r").catch((err) => {
             logError("Failed to write startup command on restore", { sessionId: newSessionId, startupCmd: ps.startupCmd, err });
           });
         }, 500);
@@ -507,7 +502,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
       let secondSessionId: string;
       try {
-        secondSessionId = await invoke<string>("pty_create", {
+        secondSessionId = await terminalCreate({
           cwd: ps.secondSessionCwd ?? null,
           envVars: null,
           shell: resolvedShell,
@@ -517,8 +512,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         continue;
       }
 
-      const unlisten = await listen<PtyStatusPayload>(`pty-status-${secondSessionId}`, (event) => {
-        const status = event.payload.status as SessionStatus;
+      const unlisten = await onPtyStatus(secondSessionId, (payload) => {
+        const status = payload.status as SessionStatus;
         useTerminalStore.setState((state) => ({
           sessionStatuses: { ...state.sessionStatuses, [secondSessionId]: status },
         }));
@@ -622,7 +617,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
     let sessionId: string;
     try {
-      sessionId = await invoke<string>("pty_create", {
+      sessionId = await terminalCreate({
         cwd: cwd ?? null,
         envVars: envVars ?? null,
         shell: resolvedShell,
@@ -642,8 +637,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       startupCmd,
     };
 
-    const unlisten = await listen<PtyStatusPayload>(`pty-status-${sessionId}`, (event) => {
-      const status = event.payload.status as SessionStatus;
+    const unlisten = await onPtyStatus(sessionId, (payload) => {
+      const status = payload.status as SessionStatus;
       set((state) => ({
         sessionStatuses: { ...state.sessionStatuses, [sessionId]: status },
       }));
@@ -662,7 +657,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
     if (startupCmd) {
       setTimeout(() => {
-        invoke("pty_write", { sessionId, data: startupCmd + "\r" }).catch(() => {});
+        terminalWrite(sessionId, startupCmd + "\r").catch(() => {});
       }, 500);
     }
 
@@ -671,7 +666,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
   closePanelSession: async (id) => {
     get().statusListeners[id]?.();
-    await invoke("pty_close", { sessionId: id }).catch(() => {});
+    await terminalClose(id).catch(() => {});
 
     const currentSessions = get().panelSessions;
     const closedIdx = currentSessions.findIndex((s) => s.id === id);
@@ -713,7 +708,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
       let sessionId: string;
       try {
-        sessionId = await invoke<string>("pty_create", {
+        sessionId = await terminalCreate({
           cwd: sd.cwd ?? null,
           envVars: sd.envVars ?? null,
           shell: resolvedShell,
@@ -722,8 +717,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         continue;
       }
 
-      const unlisten = await listen<PtyStatusPayload>(`pty-status-${sessionId}`, (event) => {
-        const status = event.payload.status as SessionStatus;
+      const unlisten = await onPtyStatus(sessionId, (payload) => {
+        const status = payload.status as SessionStatus;
         useTerminalStore.setState((state) => ({
           sessionStatuses: { ...state.sessionStatuses, [sessionId]: status },
         }));
@@ -748,7 +743,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
       if (sd.startupCmd) {
         setTimeout(() => {
-          invoke("pty_write", { sessionId, data: sd.startupCmd + "\r" }).catch(() => {});
+          terminalWrite(sessionId, sd.startupCmd + "\r").catch(() => {});
         }, 500);
       }
     }

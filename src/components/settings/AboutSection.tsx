@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { RefreshCw, Check, AlertCircle, Download, ExternalLink } from "lucide-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { isTauri } from "../../lib/api";
 import { useUpdateStore } from "../../stores/updateStore";
 
 export function AboutSection() {
@@ -29,7 +30,11 @@ export function AboutSection() {
   const handleOpenDownload = async () => {
     if (updateInfo?.downloadUrl) {
       try {
-        await openUrl(updateInfo.downloadUrl);
+        if (isTauri()) {
+          await openUrl(updateInfo.downloadUrl);
+        } else {
+          window.open(updateInfo.downloadUrl, "_blank");
+        }
       } catch (e) {
         console.error("Failed to open download URL:", e);
       }

@@ -128,8 +128,9 @@ function App() {
     document.documentElement.setAttribute("data-dark-palette", darkThemePalette);
   }, [resolvedTheme, lightThemePalette, darkThemePalette]);
 
-  // 应用关闭时清除会话持久化数据（不恢复主动关闭时的终端）
+  // 应用关闭时清除会话持久化数据（不恢复主动关闭时的终端）。Web 模式无窗口关闭事件，跳过。
   useEffect(() => {
+    if (!IN_TAURI) return;
     const appWindow = getCurrentWindow();
     let unlistenPromise: Promise<() => void> | null = null;
 

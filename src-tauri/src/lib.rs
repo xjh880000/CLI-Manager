@@ -2,6 +2,7 @@
 
 mod commands;
 mod pty;
+mod web;
 mod webdav;
 mod sync;
 
@@ -161,12 +162,45 @@ pub fn run() {
                 ])
                 .build(),
         )
-        .setup(move |_| {
+        .setup(move |app| {
             log::set_max_level(log_level);
             log::info!(
                 "CLI-Manager started (log_level={})",
                 if log_level == LevelFilter::Debug { "debug" } else { "info" }
             );
+
+            // ---- Web 模式：axum HTTP/WS 服务（浏览器/手机完整操作终端）----
+            // 与桌面模式共用同一个 PtyManager / SQLite，桌面行为零影响。
+            use tauri::Manager as _;
+            let web_state = {
+                let pty = app.state::<pty::manager::PtyManager>().inner().clone();
+                let password = web::server::resolve_password();
+                let db_path = app
+                    .path()
+                    .app_config_dir()
+                    .map(|d| d.join("cli-manager.db"))
+                    .unwrap_or_else(|_| std::path::PathBuf::from("cli-manager.db"));
+                let dist_dir = web::server::resolve_dist_dir();
+                web::server::WebState {
+                    pty,
+                    password: std::sync::Arc::new(password),
+                    db_path: std::sync::Arc::new(db_path.to_string_lossy().into_owned()),
+                    dist_dir: std::sync::Arc::new(dist_dir),
+                    app_handle: app.handle().clone(),
+                }
+            };
+            let web_host = std::env::var("CLI_MANAGER_WEB_HOST")
+                .unwrap_or_else(|_| "127.0.0.1".to_string());
+            let web_port: u16 = 17999;
+            log::info!(
+                "Web 模式已启动：http://{web_host}:{web_port}/ 访问密码：{} （浏览器/手机可操作终端；桌面模式不受影响）",
+                web_state.password
+            );
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = web::server::run(web_state, &web_host, web_port).await {
+                    log::error!("web server error: {}", e);
+                }
+            });
             Ok(())
         })
         .plugin(tauri_plugin_dialog::init())

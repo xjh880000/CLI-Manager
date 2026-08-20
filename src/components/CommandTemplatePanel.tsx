@@ -1,5 +1,5 @@
 ﻿import { useState, useEffect, useRef, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { terminalWrite } from "../lib/api";
 import { useTemplateStore } from "../stores/templateStore";
 import { useTerminalStore } from "../stores/terminalStore";
 import { useProjectStore } from "../stores/projectStore";
@@ -133,7 +133,7 @@ export function CommandTemplatePanel() {
     if (!activeSessionId) return;
     const resolved = resolveCommand(template.command, activeProject);
     try {
-      await invoke("pty_write", { sessionId: activeSessionId, data: resolved + "\r" });
+      await terminalWrite(activeSessionId, resolved + "\r");
       setOpen(false);
     } catch (err) {
       toast.error("执行模板命令失败", { description: String(err) });

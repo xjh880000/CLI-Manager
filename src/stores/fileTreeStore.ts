@@ -1,6 +1,18 @@
 import { create } from "zustand";
-import { invoke } from "@tauri-apps/api/core";
-import type { GitFileChange, GitFileStatus, SqliteTableInfo, SqliteDbPayload } from "../lib/types";
+import {
+  listProjectFiles,
+  readFileContent,
+  writeFileContent,
+  createFile as apiCreateFile,
+  createFolder as apiCreateFolder,
+  deleteFile as apiDeleteFile,
+  renameFile as apiRenameFile,
+  copyFile as apiCopyFile,
+  moveFile as apiMoveFile,
+  readSqliteDb,
+  getClipboardFiles,
+} from "../lib/api";
+import type { GitFileChange, GitFileStatus, SqliteTableInfo } from "../lib/types";
 import { useGitStore } from "./gitStore";
 import { useSettingsStore } from "./settingsStore";
 
@@ -171,7 +183,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     const seq = ++_treeRequestSeq;
     set({ loading: true, currentProjectPath: projectPath });
     try {
-      const payload = await invoke<FileTreePayload>("list_project_files", { projectPath });
+      const payload = await listProjectFiles(projectPath);
       if (seq !== _treeRequestSeq) return; // 过期响应丢弃
       // 从 settings 恢复展开状态
       const savedPaths = useSettingsStore.getState().gitPanelExpandedPaths;
@@ -244,7 +256,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     if (get().isSqliteFile(path)) {
       set({ sqliteLoading: true });
       try {
-        const payload = await invoke<SqliteDbPayload>("read_sqlite_db", { filePath: path });
+        const payload = await readSqliteDb(path);
         if (payload.error) {
           set({ sqliteError: payload.error, sqliteTables: [], sqliteLoading: false, contentLoading: false });
         } else {
@@ -258,7 +270,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     }
 
     try {
-      const payload = await invoke<FileContentPayload>("read_file_content", { filePath: path });
+      const payload = await readFileContent(path);
       if (silent) {
         // 静默模式：内容没有变化就不更新 state，避免无谓重渲染
         if (get().selectedFileContent !== payload.content) {
@@ -338,7 +350,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
     const { selectedPath, editContent } = get();
     if (!selectedPath) return false;
     try {
-      await invoke("write_file_content", { filePath: selectedPath, content: editContent });
+      await writeFileContent(selectedPath, editContent);
       set({ selectedFileContent: editContent, isEditing: false, editContent: "" });
       return true;
     } catch (err) {
@@ -349,7 +361,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
 
   createFile: async (filePath: string, content?: string) => {
     try {
-      await invoke("create_file", { filePath, content: content || "" });
+      await apiCreateFile(filePath, content || "");
       // 刷新文件树
       const projectPath = get().currentProjectPath;
       if (projectPath) {
@@ -364,7 +376,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
 
   createFolder: async (folderPath: string) => {
     try {
-      await invoke("create_folder", { folderPath });
+      await apiCreateFolder(folderPath);
       // 刷新文件树
       const projectPath = get().currentProjectPath;
       if (projectPath) {
@@ -379,7 +391,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
 
   deleteFile: async (filePath: string) => {
     try {
-      await invoke("delete_file", { filePath });
+      await apiDeleteFile(filePath);
       // 刷新文件树
       const projectPath = get().currentProjectPath;
       if (projectPath) {
@@ -398,7 +410,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
 
   renameFile: async (oldPath: string, newPath: string) => {
     try {
-      await invoke("rename_file", { oldPath, newPath });
+      await apiRenameFile(oldPath, newPath);
       // 刷新文件树
       const projectPath = get().currentProjectPath;
       if (projectPath) {
@@ -469,9 +481,9 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
 
     try {
       if (clipboard.isCut) {
-        await invoke("move_file", { sourcePath: clipboard.path, destPath });
+        await apiMoveFile(clipboard.path, destPath);
       } else {
-        await invoke("copy_file", { sourcePath: clipboard.path, destPath });
+        await apiCopyFile(clipboard.path, destPath);
       }
       // 刷新文件树
       const projectPath = get().currentProjectPath;
@@ -493,7 +505,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
   pasteExternalFiles: async (targetDir: string): Promise<number> => {
     try {
       console.log("[FileTree] pasteExternalFiles: targetDir =", targetDir);
-      const files = await invoke<string[]>("get_clipboard_files");
+      const files = await getClipboardFiles();
       console.log("[FileTree] pasteExternalFiles: files from clipboard =", files);
       if (!files || files.length === 0) return 0;
 
@@ -507,7 +519,7 @@ export const useFileTreeStore = create<FileTreeState>((set, get) => ({
         console.log(`[FileTree] pasteExternalFiles: copying ${sourcePath} -> ${destPath}`);
 
         try {
-          await invoke("copy_file", { sourcePath, destPath });
+          await apiCopyFile(sourcePath, destPath);
           successCount++;
         } catch (err) {
           console.error(`粘贴文件失败: ${sourcePath}`, err);
