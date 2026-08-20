@@ -1,4 +1,4 @@
-﻿import { BookCopy, GitCompare, Star } from "lucide-react";
+﻿import { ArrowLeft, BookCopy, GitCompare, Star, X } from "lucide-react";
 import type { HistoryMessage, HistorySessionDetail, HistorySessionView } from "../../lib/types";
 import { EmptyState } from "../ui/EmptyState";
 import { MetaEditor } from "./MetaEditor";
@@ -33,6 +33,9 @@ interface SessionDetailPaneProps {
   onOpenDiff: () => void;
   onToggleStar: () => void;
   onLoadMoreMessages: () => void;
+  /** 移动端专用：返回会话列表 / 关闭历史工作区（桌面端隐藏） */
+  onOpenList: () => void;
+  onCloseHistory: () => void;
 }
 
 export function SessionDetailPane({
@@ -63,6 +66,8 @@ export function SessionDetailPane({
   onOpenDiff,
   onToggleStar,
   onLoadMoreMessages,
+  onOpenList,
+  onCloseHistory,
 }: SessionDetailPaneProps) {
   if (!activeView) {
     return (
@@ -87,6 +92,25 @@ export function SessionDetailPane({
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
+            {/* 移动端：返回会话列表 / 关闭历史（桌面端由 CSS 隐藏） */}
+            <button
+              onClick={onOpenList}
+              aria-label="返回会话列表"
+              className="ui-flat-action ui-toolbar-button ui-toolbar-button-compact ui-history-back-to-list"
+              title="返回会话列表"
+            >
+              <ArrowLeft size={12} />
+              列表
+            </button>
+            <button
+              onClick={onCloseHistory}
+              aria-label="关闭历史会话面板"
+              className="ui-flat-action ui-toolbar-button ui-toolbar-button-compact ui-history-close-btn"
+              title="关闭历史"
+            >
+              <X size={12} />
+              关闭
+            </button>
             <button
               onClick={onOpenPrompt}
               aria-label="打开历史 Prompt 库"

@@ -61,6 +61,8 @@ export function HistoryWorkspace() {
   const [matchCursor, setMatchCursor] = useState(0);
   const [promptOpen, setPromptOpen] = useState(false);
   const [diffOpen, setDiffOpen] = useState(false);
+  // 移动端「详情优先」：默认显示详情全宽，会话列表为覆盖浮层（点「列表」按钮切换）
+  const [mobileListOpen, setMobileListOpen] = useState(false);
   const [visibleSessionCount, setVisibleSessionCount] = useState(SESSION_PAGE_SIZE);
   const [visibleMessageCount, setVisibleMessageCount] = useState(MESSAGE_PAGE_SIZE);
 
@@ -295,6 +297,7 @@ export function HistoryWorkspace() {
       await openSession(key);
       clearFocusedMessage();
       setSessionQuery(globalQuery.trim());
+      setMobileListOpen(false); // 移动端：选中会话后回详情
     } catch (err) {
       toast.error("打开搜索命中失败", { description: String(err) });
     }
@@ -305,6 +308,7 @@ export function HistoryWorkspace() {
       void openSession(sessionKey).catch((err) => {
         toast.error("打开会话失败", { description: String(err) });
       });
+      setMobileListOpen(false); // 移动端：选中会话后回详情
     },
     [openSession]
   );
@@ -365,6 +369,7 @@ export function HistoryWorkspace() {
         }
         onSessionListScroll={handleSessionListScroll}
         onStartResize={startResize}
+        mobileOpen={mobileListOpen}
       />
 
       <section className="ui-history-detail relative grid min-h-0 min-w-0 flex-1 grid-rows-[auto_1fr] overflow-hidden">
@@ -402,6 +407,8 @@ export function HistoryWorkspace() {
           onLoadMoreMessages={() =>
             setVisibleMessageCount((prev) => Math.min(activeSession?.messages.length ?? 0, prev + MESSAGE_PAGE_SIZE))
           }
+          onOpenList={() => setMobileListOpen(true)}
+          onCloseHistory={closeHistory}
         />
 
         <PromptLibrary

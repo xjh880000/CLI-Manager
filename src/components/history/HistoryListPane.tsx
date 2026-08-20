@@ -35,6 +35,8 @@ interface HistoryListPaneProps {
   onLoadMoreSessions: () => void;
   onSessionListScroll: () => void;
   onStartResize: (e: ReactMouseEvent) => void;
+  /** 移动端：会话列表是否显示（详情优先，列表为覆盖浮层） */
+  mobileOpen?: boolean;
 }
 
 export function HistoryListPane({
@@ -62,11 +64,14 @@ export function HistoryListPane({
   onLoadMoreSessions,
   onSessionListScroll,
   onStartResize,
+  mobileOpen,
 }: HistoryListPaneProps) {
   return (
     <aside
       ref={sidebarRef}
-      className="ui-history-sidebar relative flex min-h-0 min-w-[220px] max-w-[70%] flex-col"
+      className={`ui-history-sidebar relative flex min-h-0 min-w-[220px] max-w-[70%] flex-col ${
+        mobileOpen ? "ui-mobile-list-open" : ""
+      }`}
       style={{ width: historySidebarWidth }}
     >
       <div className="ui-history-sidebar-top p-3">
