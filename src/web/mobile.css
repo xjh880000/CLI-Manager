@@ -91,3 +91,29 @@
     transform: translateX(-50%);
   }
 }
+
+/* ============================================================
+   历史工作区（HistoryWorkspace）：手机/窄屏全屏浮层模式
+   手机上打开历史 = 全屏沉浸页（盖住主区 + 底部面板），
+   左上角 X 关闭后立即回到完整终端视图。
+   ============================================================ */
+@media (max-width: 768px) {
+  #history-workspace.ui-history-shell {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 50 !important;
+    border-radius: 0 !important;
+  }
+
+  /* 左栏收窄：给详情让出空间（原 min-w-[220px] max-w-[70%] 在手机上挤压详情） */
+  .ui-history-sidebar {
+    min-width: 0 !important;
+    max-width: 52vw !important;
+    width: min(52vw, 240px) !important;
+  }
+
+  /* 拖拽手柄在触屏上无意义，隐藏 */
+  .ui-history-resize-handle {
+    display: none !important;
+  }
+}

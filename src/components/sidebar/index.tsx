@@ -75,7 +75,8 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
   const liveSidebarWidthRef = useRef(initialSidebarWidth);
   const isResizingRef = useRef(false);
   const resizeFrameRef = useRef<number | null>(null);
-  const autoCollapsedByViewportRef = useRef(false);
+  // 0=尚未自动收起（宽屏/未进入窄屏）；1=窄屏自动收起已完成，之后尊重手动状态
+  const autoCollapsedByViewportRef = useRef(0);
   const lastExpandedWidthRef = useRef(
     initialSidebarWidth <= SIDEBAR_COLLAPSED_WIDTH
       ? 280
@@ -373,15 +374,19 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
     if (compactMode) return;
     const syncViewportCollapse = () => {
       if (window.innerWidth < SIDEBAR_AUTO_COLLAPSE_BREAKPOINT) {
-        if (!sidebarCollapsed) {
-          autoCollapsedByViewportRef.current = true;
+        // 窄屏（含手机浮层模式）：仅首次进入窄屏时自动收起一次，
+        // 之后尊重用户手动展开/收起，不再强行收回（否则展开后立刻又被折叠）。
+        if (autoCollapsedByViewportRef.current === 0 && !sidebarCollapsed) {
+          autoCollapsedByViewportRef.current = 1;
           collapseSidebar(false);
+        } else {
+          autoCollapsedByViewportRef.current = 1;
         }
         return;
       }
 
-      if (autoCollapsedByViewportRef.current) {
-        autoCollapsedByViewportRef.current = false;
+      if (autoCollapsedByViewportRef.current === 1) {
+        autoCollapsedByViewportRef.current = 0;
         if (sidebarCollapsed) {
           expandSidebar(false);
         }
