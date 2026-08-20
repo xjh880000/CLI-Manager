@@ -9,19 +9,35 @@
     height: 30px !important;
   }
 
-  /* 2) 侧边栏：浮层化（脱离文档流），展开全宽、收起 52px 图标窄条。
-       收起态窄条保留「展开侧边栏」按钮作为入口，不占文档流。 */
+  /* 2) 侧边栏：浮层化（脱离文档流），展开时右侧显示半透明遮罩（点遮罩收起）、
+       收起 52px 图标窄条。收起态窄条保留「展开侧边栏」按钮作为入口，不占文档流。 */
   .ui-sidebar-shell {
     position: fixed !important;
     top: 30px !important;
     left: 0 !important;
     bottom: 0 !important;
-    width: min(92vw, 360px) !important;
+    width: min(82vw, 360px) !important;
     z-index: 45 !important;
     box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5) !important;
   }
   .ui-sidebar-shell[data-collapsed="true"] {
     width: 52px !important;
+  }
+  /* 抽屉遮罩：盖住右侧内容，点击收起侧边栏（z 低于侧边栏、高于主内容） */
+  .ui-sidebar-mask {
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    top: 30px !important;
+    z-index: 44 !important;
+    background: rgba(0, 0, 0, 0.45) !important;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* 桌面（>768px）遮罩永不显示（侧边栏为文档流布局，无需遮罩） */
+  @media (min-width: 769px) {
+    .ui-sidebar-mask {
+      display: none !important;
+    }
   }
 
   /* 3) Git 面板：右侧覆盖式浮层（终端始终全宽，面板盖在上面，点 X 关闭） */

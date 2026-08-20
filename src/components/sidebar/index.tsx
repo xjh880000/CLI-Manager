@@ -858,6 +858,7 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
   const menuY = contextMenu ? Math.min(contextMenu.y, window.innerHeight - 220) : 0;
 
   return (
+    <>
     <aside
       className={`ui-sidebar-shell relative flex select-none flex-col overflow-hidden ${
         compactMode ? "min-w-0 flex-1" : "shrink-0"
@@ -1109,5 +1110,16 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
         />
       )}
     </aside>
+
+    {/* 移动端抽屉遮罩：展开侧边栏时盖住右侧内容，点击即收起（桌面 >768px 下 display:none） */}
+    {!compactMode && !sidebarCollapsed && (
+      <div
+        className="ui-sidebar-mask"
+        onClick={() => collapseSidebar()}
+        aria-hidden="true"
+        title="收起侧边栏"
+      />
+    )}
+    </>
   );
 }
