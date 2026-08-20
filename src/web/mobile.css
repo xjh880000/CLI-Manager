@@ -125,17 +125,22 @@
 .ui-history-message-list {
   overscroll-behavior: contain;
   touch-action: pan-y;
+  -webkit-overflow-scrolling: touch;
+  scroll-behavior: auto;
 }
 /* 代码块 pre 单独放开双向触摸：水平拖动看长行、垂直拖动滚动消息列表 */
 .ui-history-message-card pre {
   touch-action: pan-x pan-y;
 }
 @media (max-width: 768px) {
+  /* 历史工作区在主区（终端标签区）内正常布局，不盖住底部终端面板；
+     底部终端面板保持固定可见（像 dsh 聊天输入框固定在底部） */
   #history-workspace.ui-history-shell {
-    position: fixed !important;
-    inset: 0 !important;
-    z-index: 50 !important;
+    position: static !important;
+    inset: auto !important;
+    z-index: auto !important;
     border-radius: 0 !important;
+    height: 100% !important;
   }
 
   /* 移动端「详情优先」：左栏默认隐藏，会话详情全宽显示（消息文字不再被挤压成短列） */

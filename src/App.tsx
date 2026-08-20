@@ -47,7 +47,11 @@ function App() {
 
   // 底部集成终端面板
   const [bottomPanelOpen, setBottomPanelOpen] = useState(() => {
-    return localStorage.getItem("bottom-panel-open") === "true";
+    // 移动端（≤768px）默认固定显示底部终端（像 dsh 聊天输入框固定在底部）；
+    // 桌面端按用户 localStorage 记忆。
+    const saved = localStorage.getItem("bottom-panel-open");
+    if (saved !== null) return saved === "true";
+    return typeof window !== "undefined" && window.innerWidth <= 768;
   });
   const [bottomPanelHeight, setBottomPanelHeight] = useState(() => {
     const saved = localStorage.getItem("bottom-panel-height");
