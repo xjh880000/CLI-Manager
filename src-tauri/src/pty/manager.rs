@@ -170,7 +170,9 @@ impl PtyManager {
         );
 
         std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
+            // 16KB 读块：高输出时（如 git log 大输出）WS/事件消息数比 4KB 少 4 倍，
+            // 前端已按 rAF 合并写入，块大反而减少主线程解码/解析次数，实时性不变（read 阻塞等待数据）。
+            let mut buf = [0u8; 16384];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,

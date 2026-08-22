@@ -194,13 +194,16 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
 
     let unlisten: (() => void) | null = null;
     let disposed = false;
+    // 流式 UTF-8 解码：输出块按 4096 字节切分，多字节字符可能跨块，
+    // 流式解码保证跨块不乱码（每块独立 decode 会显示 �）。
+    const decoder = new TextDecoder("utf-8");
     onPtyOutput(sessionId, (base64) => {
       // StrictMode: cleanup may have run before listen resolved — skip stale events
       if (disposed) return;
       // Decode Base64 to Uint8Array, then decode UTF-8 for xterm.js
       const binaryString = atob(base64);
       const bytes = Uint8Array.from(binaryString, (c) => c.charCodeAt(0));
-      const text = new TextDecoder("utf-8").decode(bytes);
+      const text = decoder.decode(bytes, { stream: true });
 
       // Add to queue and schedule flush
       outputQueueRef.current.push(text);
