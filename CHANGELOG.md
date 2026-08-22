@@ -1,6 +1,16 @@
 # Changelog
 ## [Unreleased]
 
+### 新增：手机远程访问（frp 内网穿透 + HTTPS 域名）
+
+- **架构**：手机 → `https://cli.xyuai.me` (443) → VPS nginx → 127.0.0.1:8089 → frps(7000) → 本地 frpc → 127.0.0.1:17999 → CLI-Manager web
+- **零代码改动**：CLI-Manager web 默认绑 127.0.0.1:17999 即可被 frpc 转发；访问密码默认 `weilai14`（`resolve_password()` 默认值），与 dsh 一致
+- **VPS 侧（154.36.178.122，复用 dsh 基础设施）**：nginx 新增 site `cli.xyuai.me` 反代 127.0.0.1:8089（含 WebSocket upgrade），certbot 签 HTTPS 证书（自动续期），iptables 仅放行 8089 本机（外部 DROP）
+- **CLI-Manager 无 host 校验**（`is_authed` 只查 cookie），反代不需要像 dsh 那样改写 Host/Origin 头，登录由 CLI-Manager 自带 LOGIN_PAGE 处理，nginx 直接透传
+- **本地**：`frpc.toml` 追加 `cli-manager-web` 代理（localPort=17999, remotePort=8089），开机自启 vbs 已同步更新
+- **注意**：web server 随 exe 启停，主程序必须保持运行手机才能访问
+- **踩坑修复**：`frpc-start.vbs` 引号坑复发（`-c """` 和 `.toml"""` 各多一个引号 → VBS 类型不匹配报错、frpc 起不来）——已修正为 `-c ""` / `.toml""`，wscript 直接跑 vbs 即可拉起
+
 ### 修复：会话共享不生效 + 关闭的终端"复制出现"（孤儿会话复活）
 
 - **修复：exe/web 各看各的、不同步**——两端都需跑上新前后端才生效：web 端此前 serve 的是旧 `dist/`（不含跨端同步逻辑），已重新 build；exe 端 dev 进程 `App` 只在首次 mount 跑一次初始化，热更新不重跑 → 重启 exe 后即全量+增量同步
