@@ -32,6 +32,7 @@ pub struct CreateBody {
     cwd: Option<String>,
     env_vars: Option<HashMap<String, String>>,
     shell: Option<String>,
+    panel: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +175,7 @@ async fn create_terminal(
         body.cwd.as_deref(),
         body.env_vars,
         body.shell.as_deref(),
+        body.panel.unwrap_or(false),
         app_handle,
     ) {
         Ok(()) => Json(serde_json::json!({ "session_id": session_id })).into_response(),

@@ -111,6 +111,8 @@ export interface TerminalCreateOptions {
   cwd?: string | null;
   envVars?: Record<string, string> | null;
   shell?: string | null;
+  /** 是否底部终端面板会话（VS Code 风格 panel），两端同步时决定注入主栏还是底部面板 */
+  panel?: boolean;
 }
 
 export async function terminalCreate(opts: TerminalCreateOptions): Promise<string> {
@@ -119,12 +121,14 @@ export async function terminalCreate(opts: TerminalCreateOptions): Promise<strin
       cwd: opts.cwd ?? null,
       envVars: opts.envVars ?? null,
       shell: opts.shell ?? null,
+      panel: opts.panel ?? false,
     });
   }
   const data = await request<{ session_id: string }>("/api/terminal/create", "POST", {
     cwd: opts.cwd ?? null,
     env_vars: opts.envVars ?? null,
     shell: opts.shell ?? null,
+    panel: opts.panel ?? false,
   });
   return data.session_id;
 }
@@ -166,6 +170,8 @@ export interface SessionMetaInfo {
   cwd: string | null;
   shell: string | null;
   env_vars: Record<string, string> | null;
+  /** 底部终端面板会话标记（panel=true 应注入 panelSessions 而非主栏） */
+  panel?: boolean;
 }
 
 /** 列出所有活跃会话元数据。 */
@@ -182,7 +188,7 @@ export async function terminalListSessions(): Promise<SessionMetaInfo[]> {
 
 /** 会话生命周期事件（exe/web 双向共享：对方建/关终端时实时收到）。 */
 export type PtySessionEvent =
-  | { type: "created"; session_id: string; cwd: string | null; shell: string | null; env_vars: Record<string, string> | null }
+  | { type: "created"; session_id: string; cwd: string | null; shell: string | null; env_vars: Record<string, string> | null; panel?: boolean }
   | { type: "closed"; session_id: string }
   | { type: "status"; session_id: string; status: string; exit_code: number | null };
 

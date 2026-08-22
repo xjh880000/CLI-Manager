@@ -32,6 +32,8 @@ pub enum PtySessionEvent {
         cwd: Option<String>,
         shell: Option<String>,
         env_vars: Option<HashMap<String, String>>,
+        /// 是否底部终端面板会话（VS Code 风格 panel），两端同步时决定注入主栏还是底部面板
+        panel: bool,
     },
     Closed {
         session_id: String,
@@ -50,6 +52,7 @@ pub struct SessionMeta {
     pub cwd: Option<String>,
     pub shell: Option<String>,
     pub env_vars: Option<HashMap<String, String>>,
+    pub panel: bool,
 }
 
 #[derive(Clone)]
@@ -150,6 +153,7 @@ impl PtyManager {
         cwd: Option<&str>,
         env_vars: Option<HashMap<String, String>>,
         shell: Option<&str>,
+        panel: bool,
         app_handle: AppHandle,
     ) -> Result<(), String> {
         let env_count = env_vars.as_ref().map(|vars| vars.len()).unwrap_or(0);
@@ -352,6 +356,7 @@ impl PtyManager {
                 cwd: broadcast_cwd.clone(),
                 shell: broadcast_shell.clone(),
                 env_vars: broadcast_env_vars.clone(),
+                panel,
             },
         );
         info!("pty session ready: id={}", session_id);
@@ -360,6 +365,7 @@ impl PtyManager {
             cwd: broadcast_cwd,
             shell: broadcast_shell,
             env_vars: broadcast_env_vars,
+            panel,
         });
         Ok(())
     }

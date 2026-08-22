@@ -69,12 +69,22 @@ function discoverSession(input: {
   cwd?: string;
   shell?: string;
   envVars?: Record<string, string>;
+  /** 底部终端面板会话：注入 panelSessions 而非主栏 sessions，实现两端底部面板 1:1 */
+  panel?: boolean;
 }): void {
   const store = useTerminalStore.getState();
-  if (store.sessions.some((s) => s.id === input.id)) return;
-  // 同 cwd 去重：后端可能累积多个同项目 PTY（历史刷新重建没清理旧的），
-  // 只显示一个，避免刷新后出现一堆相同标签；本地主动多开（createSession）不受影响
-  if (input.cwd && store.sessions.some((s) => s.cwd === input.cwd)) return;
+  const isPanel = input.panel === true;
+
+  if (isPanel) {
+    // 底部面板注入：仅 panelSessions 内去重 + 同 cwd 去重，不碰主栏
+    if (store.panelSessions.some((s) => s.id === input.id)) return;
+    if (input.cwd && store.panelSessions.some((s) => s.cwd === input.cwd)) return;
+  } else {
+    if (store.sessions.some((s) => s.id === input.id)) return;
+    // 同 cwd 去重：后端可能累积多个同项目 PTY（历史刷新重建没清理旧的），
+    // 只显示一个，避免刷新后出现一堆相同标签；本地主动多开（createSession）不受影响
+    if (input.cwd && store.sessions.some((s) => s.cwd === input.cwd)) return;
+  }
 
   const projects = useProjectStore.getState().projects;
   const project = input.cwd ? projects.find((p) => p.path === input.cwd) : undefined;
@@ -89,31 +99,41 @@ function discoverSession(input: {
     discovered: true,
   };
 
-  // 同项目靠拢插入（与 createSession 相同的分组逻辑）
-  const current = [...store.sessions];
-  const projectId = session.projectId;
-  let insertIndex = current.length;
-  if (projectId) {
-    for (let i = current.length - 1; i >= 0; i--) {
-      if (current[i].projectId === projectId) {
-        insertIndex = i + 1;
-        break;
-      }
-    }
+  if (isPanel) {
+    // 底部面板 append 到末尾（与 createPanelSession 相同）
+    const newPanel = [...store.panelSessions, session];
+    useTerminalStore.setState({
+      panelSessions: newPanel,
+      panelActiveSessionId: input.id,
+      sessionStatuses: { ...store.sessionStatuses, [input.id]: "running" },
+    });
   } else {
-    for (let i = current.length - 1; i >= 0; i--) {
-      if (!current[i].projectId) {
-        insertIndex = i + 1;
-        break;
+    // 同项目靠拢插入（与 createSession 相同的分组逻辑）
+    const current = [...store.sessions];
+    const projectId = session.projectId;
+    let insertIndex = current.length;
+    if (projectId) {
+      for (let i = current.length - 1; i >= 0; i--) {
+        if (current[i].projectId === projectId) {
+          insertIndex = i + 1;
+          break;
+        }
+      }
+    } else {
+      for (let i = current.length - 1; i >= 0; i--) {
+        if (!current[i].projectId) {
+          insertIndex = i + 1;
+          break;
+        }
       }
     }
-  }
-  current.splice(insertIndex, 0, session);
+    current.splice(insertIndex, 0, session);
 
-  useTerminalStore.setState({
-    sessions: current,
-    sessionStatuses: { ...store.sessionStatuses, [input.id]: "running" },
-  });
+    useTerminalStore.setState({
+      sessions: current,
+      sessionStatuses: { ...store.sessionStatuses, [input.id]: "running" },
+    });
+  }
 
   // 注册状态监听（远端退出时同步 status）
   onPtyStatus(input.id, (payload) => {
@@ -753,6 +773,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         cwd: meta.cwd ?? undefined,
         shell: meta.shell ?? undefined,
         envVars: meta.env_vars ?? undefined,
+        // panel 会话注入底部面板，实现两端底部面板 1:1
+        panel: meta.panel,
       });
     }
 
@@ -776,11 +798,13 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         if (ev.type === "created") {
           // 幂等：本地已有（自己创建的）跳过
           if (store.sessions.some((s) => s.id === ev.session_id)) return;
+          if (ev.panel && store.panelSessions.some((s) => s.id === ev.session_id)) return;
           discoverSession({
             id: ev.session_id,
             cwd: ev.cwd ?? undefined,
             shell: ev.shell ?? undefined,
             envVars: ev.env_vars ?? undefined,
+            panel: ev.panel,
           });
         } else if (ev.type === "closed") {
           // 从主 sessions + panelSessions 移除
@@ -853,6 +877,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         cwd: cwd ?? null,
         envVars: envVars ?? null,
         shell: resolvedShell,
+        panel: true,
       });
     } catch (err) {
       toast.error("创建面板终端失败", { description: String(err) });

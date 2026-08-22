@@ -1,6 +1,14 @@
 # Changelog
 ## [Unreleased]
 
+### 新增：底部终端面板跨端同步（panel 标记，两端 1:1）
+
+- **问题**：底部 VS Code 风格面板（panelSessions）此前未参与跨端同步——exe 底部面板的终端，web 端只在主栏看到，底部面板为空（显示"按 Ctrl+Shift+* 新建终端"）
+- **修复**：给每个会话加 `panel: bool` 标记（Rust PtySession + SessionMeta + Created 事件；pty_create / REST /api/terminal/create 透传 panel）
+- 前端 `discoverSession` 支持 panel 分支：panel=true 注入 `panelSessions`（含同 cwd 去重），否则注入主栏 `sessions`
+- `initSessionSync` 全量拉取 + created 增量事件都带上 `panel`，按标记注入对应数组；`createPanelSession` 创建时传 `panel: true`
+- 效果：exe 底部面板开的终端，web 端刷新/实时同步后也出现在底部面板，两端布局一致
+
 ### 新增：手机远程访问（frp 内网穿透 + HTTPS 域名）
 
 - **架构**：手机 → `https://cli.xyuai.me` (443) → VPS nginx → 127.0.0.1:8089 → frps(7000) → 本地 frpc → 127.0.0.1:17999 → CLI-Manager web
