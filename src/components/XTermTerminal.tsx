@@ -86,6 +86,8 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
       cursorStyle: "block",
       fontSize,
       fontFamily,
+      // 行高：Cascadia Code 行距偏紧，默认 1.0 会"堆在一起"；1.2 更舒适清晰
+      lineHeight: 1.2,
       scrollback: 1000,
       // 自动增强低对比度文字（如 Claude Code 的浅灰色预览内容），确保 ≥ 4.5:1
       minimumContrastRatio: 4.5,

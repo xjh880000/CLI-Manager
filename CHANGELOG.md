@@ -1,6 +1,11 @@
 # Changelog
 ## [Unreleased]
 
+### 修复：终端文字排版"堆在一起"（xterm 行距）
+
+- xterm.js 未配 `lineHeight`（默认 1.0），Cascadia Code 字体行距偏紧，终端输出文字挤在一起
+- 修复：`XTermTerminal` 加 `lineHeight: 1.2`，行距更舒适清晰（桌面 + web 端共用组件，同时生效）
+
 ### 新增：底部终端面板跨端同步（panel 标记，两端 1:1）
 
 - **问题**：底部 VS Code 风格面板（panelSessions）此前未参与跨端同步——exe 底部面板的终端，web 端只在主栏看到，底部面板为空（显示"按 Ctrl+Shift+* 新建终端"）
