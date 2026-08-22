@@ -44,9 +44,12 @@ export const useSessionStore = create<SessionStore>(() => ({
   },
 
   saveSessions: async (sessions) => {
+    // 过滤跨端发现的临时会话（discovered）：只持久化用户真正创建/恢复的会话，
+    // 避免注入的孤儿会话入库后刷新被 restoreSessions 重建而"复活"。
+    const persisted = sessions.filter((s) => !s.discovered);
     const s = await getStore();
-    await s.set("sessions", sessions);
-    useSessionStore.setState({ sessions });
+    await s.set("sessions", persisted);
+    useSessionStore.setState({ sessions: persisted });
   },
 
   saveSplits: async (splits) => {

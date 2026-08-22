@@ -1,4 +1,5 @@
 use log::debug;
+use rayon::prelude::*;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
@@ -7,22 +8,13 @@ use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Clone)]
 struct SessionFileRef {
     source: String,
     project_key: String,
     path: PathBuf,
-}
-
-#[derive(Clone)]
-struct SessionSummaryScan {
-    message_count: usize,
-    first_user_message: Option<String>,
-    first_message: Option<String>,
-    branch: Option<String>,
-    cwd: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -52,6 +44,155 @@ struct SessionStatsCache {
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const DAY_MS: i64 = 24 * HOUR_MS;
 static SESSION_STATS_CACHE: OnceLock<Mutex<SessionStatsCache>> = OnceLock::new();
+
+/// 持久化缓存：SQLite `session_stats_cache` 表（web/桌面共用同一 cli-manager.db）。
+/// 冷启动时先查此表，file_mtime+file_size 未变则跳过文件扫描 → 48s 秒开。
+struct SessionCacheStore {
+    conn: Option<rusqlite::Connection>,
+}
+
+static SESSION_CACHE_STORE: OnceLock<Mutex<SessionCacheStore>> = OnceLock::new();
+
+/// 初始化持久化缓存连接（lib.rs setup 调用，Tauri/web 共用同一 db）。幂等。
+/// 建表 + 常见 PRAGMA（并发安全，tauri-plugin-sql 与 rusqlite 同库共存）。
+pub fn init_session_cache_store(db_path: &str) {
+    let mut store = SESSION_CACHE_STORE
+        .get_or_init(|| Mutex::new(SessionCacheStore { conn: None }))
+        .lock()
+        .unwrap();
+    if store.conn.is_some() {
+        return;
+    }
+    let conn = match rusqlite::Connection::open(db_path) {
+        Ok(conn) => conn,
+        Err(e) => {
+            log::error!("session cache db open failed: {}", e);
+            return;
+        }
+    };
+    let _ = conn.busy_timeout(Duration::from_millis(3000));
+    let _ = conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS session_stats_cache (
+            file_path       TEXT PRIMARY KEY,
+            file_mtime      INTEGER NOT NULL,
+            file_size       INTEGER NOT NULL,
+            title           TEXT,
+            message_count   INTEGER,
+            branch          TEXT,
+            cwd             TEXT,
+            input_tokens    INTEGER,
+            output_tokens   INTEGER,
+            dominant_model  TEXT
+        );
+        PRAGMA journal_mode=WAL;",
+    );
+    store.conn = Some(conn);
+}
+
+/// 文件指纹：(created_at, updated_at, size)。size 配合 mtime 双校验防同秒修改漏判。
+fn file_fingerprint(path: &Path) -> (i64, i64, u64) {
+    let metadata = fs::metadata(path).ok();
+    let updated_at = metadata
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .map(system_time_to_millis)
+        .unwrap_or(0);
+    let created_at = metadata
+        .as_ref()
+        .and_then(|m| m.created().ok())
+        .map(system_time_to_millis)
+        .unwrap_or(updated_at);
+    let size = metadata.map(|m| m.len()).unwrap_or(0);
+    (created_at, updated_at, size)
+}
+
+/// 从持久化缓存读计算值。file_mtime+file_size 与指纹一致 → Some(computed)；否则 None。
+fn cached_computation_from_db(key: &str, updated_at: i64, size: u64) -> Option<CachedSessionComputation> {
+    let store = SESSION_CACHE_STORE.get_or_init(|| Mutex::new(SessionCacheStore { conn: None }));
+    let store = store.lock().unwrap();
+    let conn = store.conn.as_ref()?;
+    let mut stmt = conn
+        .prepare_cached(
+            "SELECT file_mtime, file_size, title, message_count, branch, cwd,
+                    input_tokens, output_tokens, dominant_model
+             FROM session_stats_cache WHERE file_path = ?1",
+        )
+        .ok()?;
+    let mut rows = stmt
+        .query_map([key], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+                row.get::<_, Option<i64>>(6)?,
+                row.get::<_, Option<i64>>(7)?,
+                row.get::<_, Option<String>>(8)?,
+            ))
+        })
+        .ok()?;
+    let row = rows.next()?.ok()?;
+    let (db_mtime, db_size, title, message_count, branch, cwd, input_tokens, output_tokens, dominant_model) = row;
+    // 双校验：mtime + size 都一致才算命中（文件未变）
+    if db_mtime != updated_at || db_size as u64 != size {
+        return None;
+    }
+    let stats = SessionStatsScan {
+        input_tokens: input_tokens.unwrap_or(0) as u64,
+        output_tokens: output_tokens.unwrap_or(0) as u64,
+        dominant_model,
+    };
+    Some(CachedSessionComputation {
+        created_at: 0, // created_at 由调用方 file_fingerprint 覆盖，DB 不存（无需）
+        updated_at,
+        session_id: String::new(), // 由调用方 file_stem 派生，DB 不存
+        title: title.unwrap_or_default(),
+        message_count: message_count.unwrap_or(0) as usize,
+        branch,
+        cwd,
+        stats,
+    })
+}
+
+/// 写回持久化缓存（未命中扫描后）。失败静默（缓存仅是优化，不影响功能）。
+fn write_computation_to_db(key: &str, updated_at: i64, size: u64, computed: &CachedSessionComputation) {
+    let store = SESSION_CACHE_STORE.get_or_init(|| Mutex::new(SessionCacheStore { conn: None }));
+    let Ok(mut store) = store.lock() else {
+        return;
+    };
+    let Some(conn) = store.conn.as_mut() else {
+        return;
+    };
+    let result = conn.execute(
+        "INSERT INTO session_stats_cache
+            (file_path, file_mtime, file_size, title, message_count, branch, cwd,
+             input_tokens, output_tokens, dominant_model)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(file_path) DO UPDATE SET
+            file_mtime=excluded.file_mtime, file_size=excluded.file_size,
+            title=excluded.title, message_count=excluded.message_count,
+            branch=excluded.branch, cwd=excluded.cwd,
+            input_tokens=excluded.input_tokens, output_tokens=excluded.output_tokens,
+            dominant_model=excluded.dominant_model",
+        rusqlite::params![
+            key,
+            updated_at,
+            size as i64,
+            &computed.title,
+            computed.message_count as i64,
+            &computed.branch,
+            &computed.cwd,
+            computed.stats.input_tokens as i64,
+            computed.stats.output_tokens as i64,
+            &computed.stats.dominant_model,
+        ],
+    );
+    if let Err(e) = result {
+        log::debug!("session cache write failed: key={}, err={}", key, e);
+    }
+}
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -229,32 +370,36 @@ pub async fn history_list_sessions(
         let query_lower = query
             .map(|q| q.trim().to_lowercase())
             .filter(|q| !q.is_empty());
-        let mut sessions = Vec::new();
 
-        for file_ref in files {
-            let summary = build_session_summary(&file_ref);
-            if let Some(q) = &query_lower {
-                let title = summary.title.to_lowercase();
-                let session_id = summary.session_id.to_lowercase();
-                let project = summary.project_key.to_lowercase();
-                let source_name = summary.source.to_lowercase();
-                let branch = summary
-                    .branch
-                    .as_ref()
-                    .map(|v| v.to_lowercase())
-                    .unwrap_or_default();
-                if !title.contains(q)
-                    && !session_id.contains(q)
-                    && !project.contains(q)
-                    && !source_name.contains(q)
-                    && !branch.contains(q)
-                {
-                    continue;
+        // rayon 并行扫描（359 文件 → 多核并行；缓存命中时锁竞争小，命中即返回）
+        let sessions: Vec<HistorySessionSummary> = files
+            .par_iter()
+            .filter_map(|file_ref| {
+                let summary = build_session_summary(file_ref);
+                if let Some(q) = &query_lower {
+                    let title = summary.title.to_lowercase();
+                    let session_id = summary.session_id.to_lowercase();
+                    let project = summary.project_key.to_lowercase();
+                    let source_name = summary.source.to_lowercase();
+                    let branch = summary
+                        .branch
+                        .as_ref()
+                        .map(|v| v.to_lowercase())
+                        .unwrap_or_default();
+                    if !title.contains(q)
+                        && !session_id.contains(q)
+                        && !project.contains(q)
+                        && !source_name.contains(q)
+                        && !branch.contains(q)
+                    {
+                        return None;
+                    }
                 }
-            }
-            sessions.push(summary);
-        }
+                Some(summary)
+            })
+            .collect();
 
+        let mut sessions = sessions;
         sessions.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         if let Some(max) = limit {
             sessions.truncate(max);
@@ -705,20 +850,68 @@ fn summary_from_computation(
     }
 }
 
-fn scan_session_computation(
-    path: &Path,
-    created_at: i64,
-    updated_at: i64,
-) -> CachedSessionComputation {
-    let summary_scan = scan_session_summary(path);
-    let stats = scan_session_stats(path);
+/// 单次扫描：一次遍历同时提取 summary 字段 + token 统计（原 scan_session_summary +
+/// scan_session_stats 分两次读文件，这里合并为一次，I/O 减半）。
+fn scan_session_once(path: &Path, created_at: i64, updated_at: i64) -> CachedSessionComputation {
+    let mut message_count = 0usize;
+    let mut first_user_message: Option<String> = None;
+    let mut first_message: Option<String> = None;
+    let mut branch: Option<String> = None;
+    let mut cwd: Option<String> = None;
+    let mut input_tokens = 0u64;
+    let mut output_tokens = 0u64;
+    let mut model_hits: HashMap<String, usize> = HashMap::new();
+
+    if let Ok(file) = File::open(path) {
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+                continue;
+            };
+
+            if branch.is_none() {
+                branch = extract_branch(&value);
+            }
+            if cwd.is_none() {
+                cwd = extract_cwd(&value);
+            }
+            if let Some(msg) = parse_message(&value) {
+                message_count += 1;
+                if first_message.is_none() {
+                    first_message = Some(msg.content.clone());
+                }
+                if first_user_message.is_none() && msg.role == "user" {
+                    first_user_message = Some(msg.content);
+                }
+            }
+
+            let (input, output) = extract_usage_tokens(&value);
+            input_tokens = input_tokens.saturating_add(input);
+            output_tokens = output_tokens.saturating_add(output);
+            if let Some(model) = extract_model(&value) {
+                *model_hits.entry(model).or_insert(0) += 1;
+            }
+        }
+    }
+
+    let dominant_model = model_hits
+        .into_iter()
+        .max_by(|(left_model, left_hits), (right_model, right_hits)| {
+            left_hits
+                .cmp(right_hits)
+                .then_with(|| right_model.cmp(left_model))
+        })
+        .map(|(model, _)| model);
+
     let session_id = path
         .file_stem()
         .map(|v| v.to_string_lossy().to_string())
         .unwrap_or_else(|| "unknown-session".to_string());
-    let title = summary_scan
-        .first_user_message
-        .or(summary_scan.first_message)
+    let title = first_user_message
+        .or(first_message)
         .map(|text| excerpt(&text, 80))
         .filter(|text| !text.is_empty())
         .unwrap_or_else(|| session_id.clone());
@@ -728,17 +921,22 @@ fn scan_session_computation(
         updated_at,
         session_id,
         title,
-        message_count: summary_scan.message_count,
-        branch: summary_scan.branch,
-        cwd: summary_scan.cwd,
-        stats,
+        message_count,
+        branch,
+        cwd,
+        stats: SessionStatsScan {
+            input_tokens,
+            output_tokens,
+            dominant_model,
+        },
     }
 }
 
 fn get_or_scan_session_computation(file_ref: &SessionFileRef) -> CachedSessionComputation {
-    let (created_at, updated_at) = file_timestamps(&file_ref.path);
+    let (created_at, updated_at, size) = file_fingerprint(&file_ref.path);
     let key = path_to_key(&file_ref.path);
 
+    // 1) 内存缓存（本进程内热数据）
     if let Ok(cache) = get_stats_cache().lock() {
         if let Some(existing) = cache.entries.get(&key) {
             if existing.updated_at == updated_at {
@@ -747,10 +945,30 @@ fn get_or_scan_session_computation(file_ref: &SessionFileRef) -> CachedSessionCo
         }
     }
 
-    let computed = scan_session_computation(&file_ref.path, created_at, updated_at);
-    if let Ok(mut cache) = get_stats_cache().lock() {
-        cache.entries.insert(key, computed.clone());
+    // 2) 持久化缓存（SQLite，跨进程/跨启动）：mtime+size 双校验命中则直接返回
+    if let Some(db_computed) = cached_computation_from_db(&key, updated_at, size) {
+        let computed = CachedSessionComputation {
+            created_at,
+            updated_at,
+            session_id: file_ref
+                .path
+                .file_stem()
+                .map(|v| v.to_string_lossy().to_string())
+                .unwrap_or_else(|| "unknown-session".to_string()),
+            ..db_computed
+        };
+        if let Ok(mut cache) = get_stats_cache().lock() {
+            cache.entries.insert(key.clone(), computed.clone());
+        }
+        return computed;
     }
+
+    // 3) 全量扫描（单次遍历），写回内存 + 持久化缓存
+    let computed = scan_session_once(&file_ref.path, created_at, updated_at);
+    if let Ok(mut cache) = get_stats_cache().lock() {
+        cache.entries.insert(key.clone(), computed.clone());
+    }
+    write_computation_to_db(&key, updated_at, size, &computed);
     computed
 }
 
@@ -933,61 +1151,6 @@ fn path_to_key(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn scan_session_summary(path: &Path) -> SessionSummaryScan {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(_) => {
-            return SessionSummaryScan {
-                message_count: 0,
-                first_user_message: None,
-                first_message: None,
-                branch: None,
-                cwd: None,
-            }
-        }
-    };
-
-    let mut message_count = 0usize;
-    let mut first_user_message = None;
-    let mut first_message = None;
-    let mut branch = None;
-    let mut cwd = None;
-
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-
-        if branch.is_none() {
-            branch = extract_branch(&value);
-        }
-        if cwd.is_none() {
-            cwd = extract_cwd(&value);
-        }
-        if let Some(msg) = parse_message(&value) {
-            message_count += 1;
-            if first_message.is_none() {
-                first_message = Some(msg.content.clone());
-            }
-            if first_user_message.is_none() && msg.role == "user" {
-                first_user_message = Some(msg.content);
-            }
-        }
-    }
-
-    SessionSummaryScan {
-        message_count,
-        first_user_message,
-        first_message,
-        branch,
-        cwd,
-    }
-}
-
 fn read_branch_hint(path: &Path) -> Option<String> {
     let file = File::open(path).ok()?;
     for line in BufReader::new(file).lines().map_while(Result::ok).take(200) {
@@ -1040,50 +1203,6 @@ fn read_session_messages(path: &Path) -> Result<Vec<HistoryMessage>, String> {
     }
 
     Ok(messages)
-}
-
-fn scan_session_stats(path: &Path) -> SessionStatsScan {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(_) => return SessionStatsScan::default(),
-    };
-
-    let mut input_tokens = 0u64;
-    let mut output_tokens = 0u64;
-    let mut model_hits: HashMap<String, usize> = HashMap::new();
-
-    for line in BufReader::new(file).lines().map_while(Result::ok) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-        let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
-            continue;
-        };
-
-        let (input, output) = extract_usage_tokens(&value);
-        input_tokens = input_tokens.saturating_add(input);
-        output_tokens = output_tokens.saturating_add(output);
-
-        if let Some(model) = extract_model(&value) {
-            *model_hits.entry(model).or_insert(0) += 1;
-        }
-    }
-
-    let dominant_model = model_hits
-        .into_iter()
-        .max_by(|(left_model, left_hits), (right_model, right_hits)| {
-            left_hits
-                .cmp(right_hits)
-                .then_with(|| right_model.cmp(left_model))
-        })
-        .map(|(model, _)| model);
-
-    SessionStatsScan {
-        input_tokens,
-        output_tokens,
-        dominant_model,
-    }
 }
 
 fn extract_usage_tokens(value: &Value) -> (u64, u64) {

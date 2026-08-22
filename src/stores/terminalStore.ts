@@ -1,11 +1,20 @@
 import { create } from "zustand";
 import { type UnlistenFn } from "@tauri-apps/api/event";
-import { terminalCreate, terminalWrite, terminalClose, onPtyStatus } from "../lib/api";
+import {
+  terminalCreate,
+  terminalWrite,
+  terminalClose,
+  onPtyStatus,
+  subscribeSessions,
+  terminalListSessions,
+  type SessionMetaInfo,
+} from "../lib/api";
 import { toast } from "sonner";
 import type { TerminalSession, PersistedSplit, Project } from "../lib/types";
 import { logError } from "../lib/logger";
 import { useSettingsStore } from "./settingsStore";
 import { useSessionStore } from "./sessionStore";
+import { useProjectStore } from "./projectStore";
 import { normalizeShellKey } from "../lib/shell";
 
 export type SessionStatus = "running" | "exited" | "error";
@@ -35,6 +44,9 @@ interface TerminalStore {
   setSplitRatio: (sessionId: string, ratio: number) => void;
   pushStackTerminal: (sessionId: string, cwd?: string, shell?: string) => Promise<string | null>;
   restoreSessions: (projectMap: Map<string, Project>, projectHealth: Record<string, boolean>) => Promise<Record<string, string>>;
+  // 会话跨端共享（exe/web 双向发现）：拉全量活跃会话 + 订阅生命周期广播
+  initSessionSync: () => Promise<void>;
+  sessionSyncUnlisten: UnlistenFn | null;
   // 底部面板终端
   panelSessions: TerminalSession[];
   panelActiveSessionId: string | null;
@@ -42,6 +54,78 @@ interface TerminalStore {
   closePanelSession: (id: string) => Promise<void>;
   setPanelActiveSession: (id: string) => void;
   restorePanelSessions: () => Promise<void>;
+}
+
+/** initSessionSync 防止 StrictMode 双调用 */
+let sessionSyncInited = false;
+
+/**
+ * 跨端发现的会话注入：构造 TerminalSession（反查 projectId）、按"同项目靠拢"插入
+ * sessions、注册 onPtyStatus 监听。幂等：本地已有该 id 时跳过。
+ * 被 initSessionSync 的全量拉取 + 增量 created 事件共用。
+ */
+function discoverSession(input: {
+  id: string;
+  cwd?: string;
+  shell?: string;
+  envVars?: Record<string, string>;
+}): void {
+  const store = useTerminalStore.getState();
+  if (store.sessions.some((s) => s.id === input.id)) return;
+  // 同 cwd 去重：后端可能累积多个同项目 PTY（历史刷新重建没清理旧的），
+  // 只显示一个，避免刷新后出现一堆相同标签；本地主动多开（createSession）不受影响
+  if (input.cwd && store.sessions.some((s) => s.cwd === input.cwd)) return;
+
+  const projects = useProjectStore.getState().projects;
+  const project = input.cwd ? projects.find((p) => p.path === input.cwd) : undefined;
+  const session: TerminalSession = {
+    id: input.id,
+    projectId: project?.id,
+    title: project?.name ?? "Terminal",
+    cwd: input.cwd,
+    shell: input.shell,
+    envVars: input.envVars,
+    // 跨端注入的临时会话：不持久化，关闭即消失（防止 saveSessions 污染 localStorage 后刷新复活）
+    discovered: true,
+  };
+
+  // 同项目靠拢插入（与 createSession 相同的分组逻辑）
+  const current = [...store.sessions];
+  const projectId = session.projectId;
+  let insertIndex = current.length;
+  if (projectId) {
+    for (let i = current.length - 1; i >= 0; i--) {
+      if (current[i].projectId === projectId) {
+        insertIndex = i + 1;
+        break;
+      }
+    }
+  } else {
+    for (let i = current.length - 1; i >= 0; i--) {
+      if (!current[i].projectId) {
+        insertIndex = i + 1;
+        break;
+      }
+    }
+  }
+  current.splice(insertIndex, 0, session);
+
+  useTerminalStore.setState({
+    sessions: current,
+    sessionStatuses: { ...store.sessionStatuses, [input.id]: "running" },
+  });
+
+  // 注册状态监听（远端退出时同步 status）
+  onPtyStatus(input.id, (payload) => {
+    const status = payload.status as SessionStatus;
+    useTerminalStore.setState((state) => ({
+      sessionStatuses: { ...state.sessionStatuses, [input.id]: status },
+    }));
+  }).then((fn) => {
+    useTerminalStore.setState((state) => ({
+      statusListeners: { ...state.statusListeners, [input.id]: fn },
+    }));
+  });
 }
 
 // 防止 StrictMode 双重调用
@@ -80,6 +164,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
   statusListeners: {},
   splits: {},
   loaded: false,
+  sessionSyncUnlisten: null,
   // 底部面板终端
   panelSessions: [],
   panelActiveSessionId: null,
@@ -148,7 +233,20 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         }
       }
     }
-    const newSessions = [...currentSessions.slice(0, insertIndex), session, ...currentSessions.slice(insertIndex)];
+    // 去重：后端 create 时立刻广播 created，前端 subscribeSessions 可能已抢先
+    // discoverSession 注入同 id 的会话（sessions 里已有）——过滤掉再插入，避免同一终端出现两个标签
+    const dedupSessions = currentSessions.filter((s) => s.id !== sessionId);
+    const newSessions = [...dedupSessions.slice(0, insertIndex), session, ...dedupSessions.slice(insertIndex)];
+
+    // 若 discoverSession 已抢先注册同 id 的状态监听，先清理（避免重复监听）
+    const oldStatusListener = get().statusListeners[sessionId];
+    if (oldStatusListener) {
+      try {
+        oldStatusListener();
+      } catch {
+        /* ignore */
+      }
+    }
 
     set({
       sessions: newSessions,
@@ -177,20 +275,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     const split = get().splits[id];
     const stackIds = split?.stackIds ?? [];
 
-    // 关闭堆叠的额外终端（从下往上关）
-    for (const sid of stackIds) {
-      get().statusListeners[sid]?.();
-      await terminalClose(sid).catch(() => {});
-    }
-
-    if (split) {
-      get().statusListeners[split.secondSessionId]?.();
-      await terminalClose(split.secondSessionId).catch(() => {});
-    }
-
-    get().statusListeners[id]?.();
-    await terminalClose(id);
-
+    // 1) 先算本地移除后的状态
     const remaining = get().sessions.filter((s) => s.id !== id);
     const newStatuses = { ...get().sessionStatuses };
     const newListeners = { ...get().statusListeners };
@@ -213,6 +298,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         ? remaining[remaining.length - 1]?.id ?? null
         : get().activeSessionId;
 
+    // 2) 先移除 UI + 立即持久化（localStorage 同步写入），
+    //    消除"关闭后立即刷新又恢复"的竞态：点 × 时持久化先落盘，刷新读到的是新数据。
     set({
       sessions: remaining,
       activeSessionId: newActiveId,
@@ -220,8 +307,6 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       statusListeners: newListeners,
       splits: newSplits,
     });
-
-    // 更新持久化
     await useSessionStore.getState().saveSessions(remaining);
     await useSessionStore.getState().saveActiveSessionId(newActiveId);
 
@@ -230,6 +315,19 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       (s) => s.primarySessionIndex !== get().sessions.findIndex((sess) => sess.id === id)
     );
     await useSessionStore.getState().saveSplits(persistedSplits);
+
+    // 3) 再后台异步杀 PTY（关闭堆叠的额外终端 → second → 主）。失败不影响 UI 关闭。
+    const closeTargets = [...stackIds];
+    if (split) closeTargets.push(split.secondSessionId);
+    closeTargets.push(id);
+    for (const sid of closeTargets) {
+      get().statusListeners[sid]?.();
+      try {
+        await terminalClose(sid);
+      } catch {
+        // PTY 杀不掉不阻塞标签关闭；刷新后 initSessionSync 会以 discovered 形式重新发现
+      }
+    }
   },
 
   setActive: (id) => {
@@ -421,8 +519,31 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
 
     const newIdMap: Record<string, string> = {}; // oldId -> newId
 
+    // 跨端去重：后端已有活跃会话的 cwd，恢复时跳过重建（由 initSessionSync 注入展示），
+    // 避免"restore 重建 + 全量注入"叠加导致同一项目终端重复出现。
+    const activeCwdSet = new Set<string>();
+    try {
+      const activeMetas = await terminalListSessions();
+      for (const meta of activeMetas) if (meta.cwd) activeCwdSet.add(meta.cwd);
+    } catch {
+      // 拉取失败则全部重建（本地恢复优先，不产生重复）
+    }
+
     for (let i = 0; i < persistedSessions.length; i++) {
       const ps = persistedSessions[i];
+
+      // 跳过历史污染的孤儿会话（discovered 注入后被误持久化的残留）：
+      // 无项目、无 cwd、默认标题 —— 刷新时重建会让"关闭的终端又复制出现"。
+      // 跳过即不重建，末尾 saveSessions 写回时这些记录被自然清除。
+      if (!ps.projectId && !ps.cwd && (ps.title === "Terminal" || ps.title == null)) {
+        skippedSessions.push(ps.title ?? "孤儿终端");
+        continue;
+      }
+
+      // 后端已活跃同 cwd：跳过重建（initSessionSync 会以 discovered 形式注入，不重复显示）
+      if (ps.cwd && activeCwdSet.has(ps.cwd)) {
+        continue;
+      }
 
       // 检查项目是否存在
       if (ps.projectId) {
@@ -597,7 +718,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     // 显示恢复结果提示
       if (skippedSessions.length > 0) {
         toast.info("部分终端会话未恢复", {
-          description: `以下会话因项目不存在或创建失败而跳过: ${skippedSessions.join(", ")}`,
+          description: `以下会话已跳过（项目不存在 / 创建失败 / 已清理的孤儿终端）: ${skippedSessions.join(", ")}`,
         });
       }
       if (restoredSessions.length > 0) {
@@ -606,6 +727,117 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       return newIdMap;
     } finally {
       restoreInProgress = false;
+    }
+  },
+
+  // ===== 会话跨端同步：拉全量 + 订阅生命周期广播 =====
+
+  initSessionSync: async () => {
+    if (sessionSyncInited) return;
+    sessionSyncInited = true;
+
+    // 1) 拉全量活跃会话（web 刷新后重新发现 exe 已开的终端），与增量 created 同逻辑
+    let metadatas: SessionMetaInfo[] = [];
+    try {
+      metadatas = await terminalListSessions();
+    } catch {
+      // 静默失败（不影响使用）
+    }
+    for (const meta of metadatas) {
+      // 跳过 cwd=null 的孤儿通用终端（无项目归属，多为历史测试残留）：
+      // 不自动出现在标签栏，避免"点新建/看历史"时冒出多余的 Terminal 标签；
+      // 用户主动新建的通用终端通过 created 广播实时显示，刷新后不恢复。
+      if (!meta.cwd) continue;
+      discoverSession({
+        id: meta.session_id,
+        cwd: meta.cwd ?? undefined,
+        shell: meta.shell ?? undefined,
+        envVars: meta.env_vars ?? undefined,
+      });
+    }
+
+    // 修正选中标签：restoreSessions 里"后端活跃跳过重建"的会话不在 newIdMap，
+    // 选中会回退到最后一个标签；这里按持久化的 activeSessionId 重新匹配注入的
+    // 原 id 会话（注入 id = 后端原 id），恢复用户刷新前的选中。
+    const persistedActiveId = useSessionStore.getState().activeSessionId;
+    const curState = useTerminalStore.getState();
+    if (
+      persistedActiveId &&
+      curState.activeSessionId !== persistedActiveId &&
+      curState.sessions.some((s) => s.id === persistedActiveId)
+    ) {
+      useTerminalStore.setState({ activeSessionId: persistedActiveId });
+    }
+
+    // 2) 订阅增量生命周期事件
+    try {
+      const unlisten = await subscribeSessions((ev) => {
+        const store = useTerminalStore.getState();
+        if (ev.type === "created") {
+          // 幂等：本地已有（自己创建的）跳过
+          if (store.sessions.some((s) => s.id === ev.session_id)) return;
+          discoverSession({
+            id: ev.session_id,
+            cwd: ev.cwd ?? undefined,
+            shell: ev.shell ?? undefined,
+            envVars: ev.env_vars ?? undefined,
+          });
+        } else if (ev.type === "closed") {
+          // 从主 sessions + panelSessions 移除
+          const remaining = store.sessions.filter((s) => s.id !== ev.session_id);
+          const remainingPanel = store.panelSessions.filter((s) => s.id !== ev.session_id);
+          if (
+            remaining.length !== store.sessions.length ||
+            remainingPanel.length !== store.panelSessions.length
+          ) {
+            const newStatuses = { ...store.sessionStatuses };
+            const newListeners = { ...store.statusListeners };
+            store.statusListeners[ev.session_id]?.();
+            delete newStatuses[ev.session_id];
+            delete newListeners[ev.session_id];
+            const newSplits = { ...store.splits };
+            // 清理 splits 中指向该 session 的引用（second / stack）
+            for (const [pid, split] of Object.entries(newSplits)) {
+              if (
+                split.secondSessionId === ev.session_id ||
+                (split.stackIds ?? []).includes(ev.session_id)
+              ) {
+                delete newSplits[pid];
+              }
+            }
+            const newActive =
+              get().activeSessionId === ev.session_id
+                ? remaining[remaining.length - 1]?.id ?? null
+                : get().activeSessionId;
+            const newPanelActive =
+              get().panelActiveSessionId === ev.session_id
+                ? remainingPanel[remainingPanel.length - 1]?.id ?? null
+                : get().panelActiveSessionId;
+            useTerminalStore.setState({
+              sessions: remaining,
+              panelSessions: remainingPanel,
+              activeSessionId: newActive,
+              panelActiveSessionId: newPanelActive,
+              sessionStatuses: newStatuses,
+              statusListeners: newListeners,
+              splits: newSplits,
+            });
+            // 同步清理持久化：对端关闭的会话不残留 localStorage，刷新后不会恢复重建
+            useSessionStore.getState().saveSessions(remaining).catch(() => {});
+            useSessionStore.getState().saveActiveSessionId(newActive).catch(() => {});
+          }
+        } else if (ev.type === "status") {
+          useTerminalStore.setState((state) => ({
+            sessionStatuses: {
+              ...state.sessionStatuses,
+              [ev.session_id]: ev.status as SessionStatus,
+            },
+          }));
+        }
+      });
+      useTerminalStore.setState({ sessionSyncUnlisten: unlisten });
+    } catch {
+      // 订阅失败静默处理（不影响桌面端正常使用）
     }
   },
 

@@ -129,6 +129,25 @@ fn migrations() -> Vec<Migration> {
             ",
             kind: MigrationKind::Up,
         },
+        Migration {
+            version: 8,
+            description: "create_session_stats_cache_table",
+            sql: "
+                CREATE TABLE IF NOT EXISTS session_stats_cache (
+                    file_path       TEXT PRIMARY KEY,
+                    file_mtime      INTEGER NOT NULL,
+                    file_size       INTEGER NOT NULL,
+                    title           TEXT,
+                    message_count   INTEGER,
+                    branch          TEXT,
+                    cwd             TEXT,
+                    input_tokens    INTEGER,
+                    output_tokens   INTEGER,
+                    dominant_model  TEXT
+                );
+            ",
+            kind: MigrationKind::Up,
+        },
     ]
 }
 
@@ -169,9 +188,24 @@ pub fn run() {
                 if log_level == LevelFilter::Debug { "debug" } else { "info" }
             );
 
+            // 注入 AppHandle：PtyManager 生命周期广播需要它 emit 桌面事件
+            // （会话共享：exe 与 web 双向看到对方建/关终端）。
+            use tauri::Manager as _;
+            app.state::<pty::manager::PtyManager>()
+                .set_app_handle(app.handle().clone());
+
+            // 初始化历史扫描持久化缓存（session_stats_cache 表，web/桌面同库）。
+            // 冷启动时先查 DB 命中则跳过文件全扫（历史列表 48s → 秒开）。
+            let app_config_dir = app
+                .path()
+                .app_config_dir()
+                .unwrap_or_else(|_| std::path::PathBuf::from("."));
+            commands::history::init_session_cache_store(
+                &app_config_dir.join("cli-manager.db").to_string_lossy(),
+            );
+
             // ---- Web 模式：axum HTTP/WS 服务（浏览器/手机完整操作终端）----
             // 与桌面模式共用同一个 PtyManager / SQLite，桌面行为零影响。
-            use tauri::Manager as _;
             let web_state = {
                 let pty = app.state::<pty::manager::PtyManager>().inner().clone();
                 let password = web::server::resolve_password();
@@ -219,6 +253,7 @@ pub fn run() {
             commands::terminal::pty_resize,
             commands::terminal::pty_close,
             commands::terminal::pty_status,
+            commands::terminal::pty_list_sessions,
             commands::logging::set_debug_logging,
             commands::fs::check_paths_exist,
             commands::shell::open_windows_terminal,

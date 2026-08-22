@@ -62,6 +62,9 @@ export interface TerminalSession {
   shell?: string | null;
   envVars?: Record<string, string>;
   startupCmd?: string;
+  // 跨端发现的临时会话（exe/web 互相注入的孤儿）：标记后不参与持久化，
+  // 防止 saveSessions 把它们写入 localStorage、刷新后 restoreSessions 又重建复活。
+  discovered?: boolean;
 }
 
 export interface PersistedSplit {

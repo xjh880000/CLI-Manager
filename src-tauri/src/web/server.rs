@@ -233,6 +233,15 @@ async fn terminal_status(State(state): State<WebState>, headers: HeaderMap) -> R
     Json(state.pty.status_all()).into_response()
 }
 
+/// GET /api/terminal/sessions：返回所有活跃会话元数据（cwd/shell/env_vars）。
+/// 供 web 端刷新后重新发现 exe 已开的终端（配合 /ws/sessions 增量广播做全量+增量同步）。
+async fn terminal_sessions(State(state): State<WebState>, headers: HeaderMap) -> Response {
+    if !is_authed(&headers, None, &state) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "unauthorized"}))).into_response();
+    }
+    Json(state.pty.list_sessions()).into_response()
+}
+
 // ---------- WebSocket：PTY 输出流 ----------
 
 async fn pty_ws(
@@ -260,6 +269,39 @@ async fn handle_pty_ws(mut socket: axum::extract::ws::WebSocket, session_id: Str
         }
     };
     info!("web ws connected: session_id={}", session_id);
+    while let Some(chunk) = rx.recv().await {
+        if socket
+            .send(axum::extract::ws::Message::Text(chunk))
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    let _ = socket.send(axum::extract::ws::Message::Close(None)).await;
+}
+
+// ---------- WebSocket：会话生命周期广播（跨端共享发现） ----------
+
+/// GET /ws/sessions：全局会话生命周期事件流。任何客户端（exe/web）连接后，
+/// 实时收到 created / closed / status 三种事件（PtySessionEvent JSON），
+/// 实现「exe 建的终端 web 端自动出现」的双向发现。
+async fn sessions_ws(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if !is_authed(&headers, Some(&Query(query)), &state) {
+        return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
+    }
+    ws.on_upgrade(move |socket| handle_sessions_ws(socket, state))
+}
+
+async fn handle_sessions_ws(mut socket: axum::extract::ws::WebSocket, state: WebState) {
+    // 订阅全局生命周期事件流。receiver drop（连接关闭）即自动退订。
+    let mut rx = state.pty.subscribe_sessions();
+    info!("web ws connected: /ws/sessions (lifecycle broadcast)");
     while let Some(chunk) = rx.recv().await {
         if socket
             .send(axum::extract::ws::Message::Text(chunk))
@@ -510,8 +552,10 @@ pub fn build_router(state: WebState) -> Router {
         .route("/api/terminal/resize", post(resize_terminal))
         .route("/api/terminal/close", post(close_terminal))
         .route("/api/terminal/status", get(terminal_status))
+        .route("/api/terminal/sessions", get(terminal_sessions))
         // 注意：axum 0.7 的路径参数用 `:name` 语法（`{name}` 是 axum 0.8+ 才支持）
         .route("/ws/pty/:session_id", get(pty_ws))
+        .route("/ws/sessions", get(sessions_ws))
         .fallback(frontend_handler)
         .layer(CorsLayer::permissive())
         .with_state(state)

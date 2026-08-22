@@ -1,6 +1,34 @@
 # Changelog
 ## [Unreleased]
 
+### 修复：会话共享不生效 + 关闭的终端"复制出现"（孤儿会话复活）
+
+- **修复：exe/web 各看各的、不同步**——两端都需跑上新前后端才生效：web 端此前 serve 的是旧 `dist/`（不含跨端同步逻辑），已重新 build；exe 端 dev 进程 `App` 只在首次 mount 跑一次初始化，热更新不重跑 → 重启 exe 后即全量+增量同步
+- **根因：孤儿会话被持久化后刷新"复活"**——`initSessionSync` 全量注入的孤儿终端（如无项目的 `Terminal`）本不应持久化，但用户任何操作（关标签/排序）触发 `saveSessions` 时把整个 sessions 数组写进 localStorage，刷新后 `restoreSessions` 读到旧记录 → `terminalCreate` 重建 PTY → 又出现 + 广播 created，反复"复制出现"
+- **修复一：注入会话打 `discovered` 标记**——跨端发现的临时会话永不持久化（`sessionStore.saveSessions` 过滤），关闭即消失
+- **修复二：恢复时清理已污染记录**——`restoreSessions` 跳过"无项目、无 cwd、默认标题"的孤儿特征记录并写回清除，已入库的污染一次性清掉，不再重建
+- **修复三：closed 事件同步清持久化**——任一端关闭终端，对端收到 closed 后同时更新 sessionStore，刷新后不会恢复重建
+- **修复四：关闭终端改为「先移除 UI + 立即持久化，再后台杀 PTY」**——原顺序是"先杀 PTY 再持久化"，点 × 后立即刷新时 localStorage 还是旧记录 → 刷新按旧记录重建（表现为"关闭了又复制出现"）；现改为 localStorage 同步落盘后再杀进程，关闭=真删除（`terminalStore.closeSession`）
+- **修复五：恢复时后端活跃去重**——`restoreSessions` 恢复前先拉后端活跃会话列表，localStorage 里同 cwd 的记录若后端已有活跃会话则**跳过重建**（改由 `initSessionSync` 注入展示），消除"restore 重建 + 全量注入"叠加导致的同一项目终端重复出现（如"工具：网站seo ×2"）
+- **修复六：createSession 与 created 广播竞态去重**——后端创建 PTY 时立刻广播 created，前端订阅者可能抢先 `discoverSession` 注入同 id 会话，而 `createSession` 原先把 sessions 直接拼入不去重 → **同一终端渲染成两个标签**；现在添加前按 id 去重（过滤抢先注入的副本，用正常版本替换），并清理重复的状态监听
+- **修复七：全量注入跳过 cwd=null 孤儿**——历史测试/误操作残留的无项目通用终端（`cwd=null`）不再自动出现在标签栏，避免"点新建/看历史"时冒出多余的 Terminal 标签；用户主动新建的通用终端仍通过 created 广播实时显示（刷新后不恢复，符合临时终端语义）
+- **修复八：注入同 cwd 去重**——后端可能累积多个同项目 PTY（历史刷新时 `restoreSessions` 重建新 id 但旧 PTY 未关闭），全量注入只显示该 cwd 的第一个，避免刷新后出现一堆相同项目标签；本地主动多开（`createSession` 直接添加）不受影响，panel 终端也因同 cwd 不再污染主标签栏
+- **修复九：刷新后选中标签丢失**——`restoreSessions` 里"后端活跃跳过重建"的会话不在 `newIdMap`，原 activeSessionId 无法映射 → 刷新后回退选中到最后一个标签；`initSessionSync` 注入完成后按持久化的 activeSessionId 重新匹配注入的原 id 会话并修正选中，恢复刷新前的激活标签
+
+### 新增：会话共享 / 生命周期广播（exe ↔ web 双向实时同步）
+
+- **exe 与 web 看到同一组终端会话**：Rust PtyManager 作为唯一事实源，新增生命周期事件广播（created / closed / status），桌面走 Tauri 事件、Web 走 `/ws/sessions` WebSocket，任一端的建/关/状态变化另一端**毫秒级实时出现/消失**（`pty/manager.rs`、`web/server.rs`）
+- **低频事件不卡**：广播只发"建了/关了/状态变了"这种低频小消息（一秒最多几次），与高频输出流分离；终端输出仍走既有 rAF 合并通道，高输出（`git log` 1000 条）不丢帧
+- **全量 + 增量同步**：新增 `GET /api/terminal/sessions`（+ `pty_list_sessions` invoke），web 刷新后先拉全量活跃会话再订阅增量事件，重启不丢已开终端（`session_meta` 元数据 + `list_sessions()`）
+- **旁路监听不侵入**：前端 `terminalStore.initSessionSync()` 只处理"远端发现的会话"（按 cwd 反查项目、同项目靠拢插入标签），本地自建/关闭走原逻辑，同 id 幂等跳过——桌面行为完全不变（`api.ts`、`terminalStore.ts`、`App.tsx`）
+
+### 新增：历史列表加载提速（48 秒 → 秒开）
+
+- **持久化缓存 `session_stats_cache` 表**：历史扫描结果写 SQLite（web/桌面同库），重启后按 file_mtime + file_size 双校验，未变文件直接读缓存跳过全扫（`history.rs` + migration v8）
+- **单次扫描替代双扫描**：原每个 JSONL 文件被完整读两次（summary + stats），合并为一次遍历同时提取标题/计数/branch/cwd/token 统计，I/O 减半
+- **rayon 并行扫描**：`history_list_sessions` 文件遍历并行化，多核加速冷启动首扫
+- 效果：历史面板从冷启动 48 秒 → 秒开；`history_get_stats` 统计看板同享提速
+
 ### 新增：移动端 / 窄屏适配（手机浏览器完整可用）
 
 - **修复：手机侧边栏展开不了**——auto-collapse 逻辑只应在首次进入窄屏时自动收起一次，之后尊重用户手动展开/收起；此前每次展开后 effect 重跑又立刻收回（`src/components/sidebar/index.tsx` 改为状态机 ref 标记）

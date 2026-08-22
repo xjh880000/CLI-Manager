@@ -22,6 +22,36 @@ pub struct PtyProcessStatus {
     pub exit_code: Option<i32>,
 }
 
+/// 会话生命周期事件（跨端广播：桌面 Tauri 事件 + Web /ws/sessions）。
+/// 这类事件频率极低（建/关/状态变化），与高频输出流分开，保证广播不卡。
+#[derive(Clone, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum PtySessionEvent {
+    Created {
+        session_id: String,
+        cwd: Option<String>,
+        shell: Option<String>,
+        env_vars: Option<HashMap<String, String>>,
+    },
+    Closed {
+        session_id: String,
+    },
+    Status {
+        session_id: String,
+        status: String,
+        exit_code: Option<i32>,
+    },
+}
+
+/// 活跃会话元数据（供 web 端重新发现已有会话 / list 接口）。
+#[derive(Clone, Serialize)]
+pub struct SessionMeta {
+    pub session_id: String,
+    pub cwd: Option<String>,
+    pub shell: Option<String>,
+    pub env_vars: Option<HashMap<String, String>>,
+}
+
 #[derive(Clone)]
 pub struct PtyManager {
     sessions: Arc<Mutex<HashMap<String, PtySession>>>,
@@ -29,6 +59,12 @@ pub struct PtyManager {
     /// PTY 输出订阅者（Web 模式 WebSocket 连接）。每个 session_id 对应一组 sender，
     /// 读线程把输出同时推给 Tauri 事件（桌面）和这些订阅者（Web）。
     subscribers: Arc<Mutex<HashMap<String, Vec<mpsc::UnboundedSender<String>>>>>,
+    /// 会话生命周期广播订阅者（Web /ws/sessions）。所有客户端共享同一事件流。
+    broadcast_subs: Arc<Mutex<Vec<mpsc::UnboundedSender<String>>>>,
+    /// Tauri AppHandle：broadcast_event 时同时 emit 桌面事件（桌面端也在前端监听）。
+    app_handle: Arc<Mutex<Option<AppHandle>>>,
+    /// 会话元数据（cwd/shell/env_vars），供 list 接口重新发现活跃会话。
+    session_meta: Arc<Mutex<HashMap<String, SessionMeta>>>,
 }
 
 impl PtyManager {
@@ -37,6 +73,53 @@ impl PtyManager {
             sessions: Arc::new(Mutex::new(HashMap::new())),
             statuses: Arc::new(Mutex::new(HashMap::new())),
             subscribers: Arc::new(Mutex::new(HashMap::new())),
+            broadcast_subs: Arc::new(Mutex::new(Vec::new())),
+            app_handle: Arc::new(Mutex::new(None)),
+            session_meta: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// 返回所有活跃会话的元数据（供 web 端重新发现 exe 已开的终端）。
+    /// 按 status 过滤：session_meta 可能在进程退出后残留，只返回仍在 running 的。
+    pub fn list_sessions(&self) -> Vec<SessionMeta> {
+        let statuses = self.statuses.lock().unwrap();
+        let metas = self.session_meta.lock().unwrap();
+        metas
+            .iter()
+            .filter(|(id, _)| {
+                statuses
+                    .get(*id)
+                    .map(|s| s.status == "running")
+                    .unwrap_or(false)
+            })
+            .map(|(_, m)| m.clone())
+            .collect()
+    }
+
+    /// 注入 Tauri AppHandle（lib.rs setup 里调用），用于广播桌面事件。
+    pub fn set_app_handle(&self, app: AppHandle) {
+        *self.app_handle.lock().unwrap() = Some(app);
+    }
+
+    /// 订阅全局会话生命周期事件流（Web /ws/sessions）。返回 JSON 消息
+    /// （PtySessionEvent 序列化），事件类型：created / closed / status。
+    pub fn subscribe_sessions(&self) -> mpsc::UnboundedReceiver<String> {
+        let (tx, rx) = mpsc::unbounded_channel::<String>();
+        self.broadcast_subs.lock().unwrap().push(tx);
+        rx
+    }
+
+    /// 广播会话生命周期事件：推给所有 Web 订阅者 + emit Tauri 桌面事件。
+    /// 空 receiver 自动关闭的 sender 在发送时忽略，避免阻塞；订阅者断开时 retain 清理。
+    pub fn broadcast_event(&self, ev: PtySessionEvent) {
+        let json = serde_json::to_string(&ev).unwrap_or_default();
+        if let Ok(mut subs) = self.broadcast_subs.lock() {
+            subs.retain(|tx| tx.send(json.clone()).is_ok());
+        }
+        if let Ok(handle) = self.app_handle.lock() {
+            if let Some(h) = handle.as_ref() {
+                let _ = h.emit("pty-session-event", ev);
+            }
         }
     }
 
@@ -74,6 +157,10 @@ impl PtyManager {
             "pty session create: id={}, shell={:?}, cwd={:?}, env_vars={}",
             session_id, shell, cwd, env_count
         );
+        // 广播 Created 前先 clone：cwd/shell 是借用，env_vars 稍后被消费。
+        let broadcast_cwd = cwd.map(|s| s.to_string());
+        let broadcast_shell = shell.map(|s| s.to_string());
+        let broadcast_env_vars = env_vars.clone();
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -132,6 +219,8 @@ impl PtyManager {
         let subscribers_map = self.subscribers.clone();
         let child_for_thread = child.clone();
         let session_id_owned = session_id.to_string();
+        // 读线程退出时广播 Status 生命周期事件（含退出码）。PtyManager 是 Clone（字段全 Arc），便宜。
+        let manager_for_thread = self.clone();
 
         // Windows ConPTY 的输出端使用无名管道（portable-pty 内部 Pipe::new()），
         // 子进程自然退出（如输入 exit）后 conhost 不会关闭写端，reader.read() 永远等不到 EOF，
@@ -234,6 +323,15 @@ impl PtyManager {
                 subs.remove(&session_id_owned);
             }
 
+            // 广播生命周期 Status 事件（跨端：桌面 emit + Web /ws/sessions）。
+            // 注意在 emit 之前广播：broadcast 用 clone，emit 消费 new_status。
+            manager_for_thread.broadcast_event(PtySessionEvent::Status {
+                session_id: session_id_owned.clone(),
+                status: new_status.status.clone(),
+                exit_code: new_status.exit_code,
+            });
+            // 清理已退出会话的元数据（list_sessions 靠 status 过滤，但避免残留累积）
+            manager_for_thread.session_meta.lock().unwrap().remove(&session_id_owned);
             let _ = app_handle.emit(&status_event, new_status);
         });
 
@@ -246,7 +344,23 @@ impl PtyManager {
             .lock()
             .unwrap()
             .insert(session_id.to_string(), session);
+        // 存元数据供 list_sessions 重新发现（web 刷新后能看到活跃会话）
+        self.session_meta.lock().unwrap().insert(
+            session_id.to_string(),
+            SessionMeta {
+                session_id: session_id.to_string(),
+                cwd: broadcast_cwd.clone(),
+                shell: broadcast_shell.clone(),
+                env_vars: broadcast_env_vars.clone(),
+            },
+        );
         info!("pty session ready: id={}", session_id);
+        self.broadcast_event(PtySessionEvent::Created {
+            session_id: session_id.to_string(),
+            cwd: broadcast_cwd,
+            shell: broadcast_shell,
+            env_vars: broadcast_env_vars,
+        });
         Ok(())
     }
 
@@ -313,6 +427,11 @@ impl PtyManager {
         }
         self.statuses.lock().unwrap().remove(session_id);
         self.subscribers.lock().unwrap().remove(session_id);
+        self.session_meta.lock().unwrap().remove(session_id);
+        // 广播 Closed 生命周期事件（跨端：桌面 emit + Web /ws/sessions）
+        self.broadcast_event(PtySessionEvent::Closed {
+            session_id: session_id.to_string(),
+        });
         Ok(())
     }
 

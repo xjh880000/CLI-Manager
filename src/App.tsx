@@ -118,6 +118,10 @@ function App() {
       // 6. 恢复底部面板终端
       await useTerminalStore.getState().restorePanelSessions();
 
+      // 6.5 会话跨端同步：拉全量活跃会话 + 订阅生命周期广播
+      // （exe/web 双向看到对方建/关终端；自身建/关走原逻辑，广播事件幂等跳过）
+      await useTerminalStore.getState().initSessionSync();
+
       // 7. 启动打开文件内容的自动刷新（AI / 其他软件修改后实时同步预览）
       useFileTreeStore.getState().startContentAutoRefresh();
     };

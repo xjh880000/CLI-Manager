@@ -160,7 +160,82 @@ export async function terminalStatus(): Promise<Record<string, PtyStatusPayload>
   return request<Record<string, PtyStatusPayload>>("/api/terminal/status", "GET");
 }
 
+/** 会话元数据（list 接口，用于 web 刷新后重新发现 exe 已开的活跃会话）。 */
+export interface SessionMetaInfo {
+  session_id: string;
+  cwd: string | null;
+  shell: string | null;
+  env_vars: Record<string, string> | null;
+}
+
+/** 列出所有活跃会话元数据。 */
+export async function terminalListSessions(): Promise<SessionMetaInfo[]> {
+  if (isTauri()) {
+    return invoke<SessionMetaInfo[]>("pty_list_sessions");
+  }
+  return request<SessionMetaInfo[]>("/api/terminal/sessions", "GET");
+}
+
 // ---------- 事件监听：输出 / 状态 ----------
+
+// ---------- 会话生命周期广播（跨端共享发现） ----------
+
+/** 会话生命周期事件（exe/web 双向共享：对方建/关终端时实时收到）。 */
+export type PtySessionEvent =
+  | { type: "created"; session_id: string; cwd: string | null; shell: string | null; env_vars: Record<string, string> | null }
+  | { type: "closed"; session_id: string }
+  | { type: "status"; session_id: string; status: string; exit_code: number | null };
+
+// Web 端 /ws/sessions：单条全局连接，多个监听方共享；最后一个退订时关闭。
+let sessionsWs: { ws: WebSocket; subs: Set<(ev: PtySessionEvent) => void> } | null = null;
+
+function subscribeSessionsWeb(cb: (ev: PtySessionEvent) => void): () => void {
+  if (!sessionsWs) {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${proto}://${location.host}/ws/sessions`);
+    const subs = new Set<(ev: PtySessionEvent) => void>();
+    sessionsWs = { ws, subs };
+    ws.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(String(ev.data)) as PtySessionEvent;
+        for (const s of [...subs]) s(msg);
+      } catch {
+        /* 忽略无法解析的消息 */
+      }
+    };
+    ws.onclose = () => {
+      if (sessionsWs?.ws === ws) sessionsWs = null;
+    };
+    ws.onerror = () => {
+      try {
+        ws.close();
+      } catch {
+        /* ignore */
+      }
+    };
+  }
+  sessionsWs.subs.add(cb);
+  return () => {
+    if (!sessionsWs) return;
+    sessionsWs.subs.delete(cb);
+    if (sessionsWs.subs.size === 0) {
+      try {
+        sessionsWs.ws.close();
+      } catch {
+        /* ignore */
+      }
+      sessionsWs = null;
+    }
+  };
+}
+
+/** 监听全局会话生命周期事件（桌面走 Tauri 事件，Web 走 /ws/sessions）。返回退订函数。 */
+export async function subscribeSessions(cb: (ev: PtySessionEvent) => void): Promise<() => void> {
+  if (isTauri()) {
+    return await listen<PtySessionEvent>("pty-session-event", (e) => cb(e.payload));
+  }
+  return subscribeSessionsWeb(cb);
+}
 
 /** 监听 PTY 输出（base64 块，需自行解码为字节）。返回退订函数。 */
 export async function onPtyOutput(

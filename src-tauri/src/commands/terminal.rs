@@ -1,4 +1,4 @@
-use crate::pty::manager::{PtyManager, PtyProcessStatus};
+use crate::pty::manager::{PtyManager, PtyProcessStatus, SessionMeta};
 use log::{debug, error, info};
 use std::collections::HashMap;
 use tauri::AppHandle;
@@ -75,4 +75,12 @@ pub async fn pty_status(
 ) -> Result<HashMap<String, PtyProcessStatus>, String> {
     debug!("pty_status requested");
     Ok(pty_manager.status_all())
+}
+
+#[tauri::command]
+pub async fn pty_list_sessions(
+    pty_manager: tauri::State<'_, PtyManager>,
+) -> Result<Vec<SessionMeta>, String> {
+    debug!("pty_list_sessions requested");
+    Ok(pty_manager.list_sessions())
 }
