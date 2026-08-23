@@ -17,7 +17,7 @@
     left: 0 !important;
     bottom: 0 !important;
     width: min(82vw, 360px) !important;
-    z-index: 45 !important;
+    z-index: 50 !important; /* 高于 Git 面板(42)/遮罩(44)/一切内容浮层，窄条永不被盖 */
     box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5) !important;
   }
   .ui-sidebar-shell[data-collapsed="true"] {
@@ -45,7 +45,9 @@
     }
   }
 
-  /* 3) Git 面板：右侧覆盖式浮层（终端始终全宽，面板盖在上面，点 X 关闭） */
+  /* 3) Git 面板：右侧覆盖式浮层（终端始终全宽，面板盖在上面，点 X 关闭）。
+     宽度必须给左侧 52px 折叠窄条留位（100vw-64px），否则 94vw 会越过安全区
+     压住图标栏（实测踩坑：手机版窄条被 Git 面板遮住右半截）。 */
   [data-panel="main-terminal"] {
     position: relative;
   }
@@ -55,7 +57,7 @@
     bottom: 0 !important;
     right: 0 !important;
     left: auto !important;
-    width: min(94vw, 380px) !important;
+    width: min(calc(100vw - 64px), 380px) !important;
     z-index: 42 !important;
     box-shadow: -8px 0 30px rgba(0, 0, 0, 0.4) !important;
   }
