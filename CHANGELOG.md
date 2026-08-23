@@ -1,6 +1,135 @@
 # Changelog
 ## [Unreleased]
 
+### 修复：web 端刷新/重连后终端空白"卡半中央"—— 新增输出回放缓冲（ttyd 同款方案）
+
+- **现象**：手机 web 每次刷新页面，终端一片空白像加载到一半；新建终端也长时间只见空框不见提示符
+- **根因**：PTY 输出是"实时流"，没有记忆——刷新后前端是新屏幕，WS 重连前 PowerShell 已输出的提示符/内容永远补不回来；frp 链路 WS 建立慢时空白期更长
+- **修复**：后端为每个 PTY 维护**输出回放缓冲区**（最近 512KB，超出裁掉最旧）：
+  - 读线程持续把输出写入缓冲；WS 连接建立时先把缓冲整段发给客户端（与实时流同格式），再进入实时转发
+  - 订阅先于快照，回放与实时流无缝衔接、无重叠无丢失
+  - 前端零改动（收到的第一条 output 消息就是历史）；会话退出时缓冲一并清理
+- **实测**：连接 → 断开 → 重连，重连后立即收到含提示符的完整回放 ✅
+- 涉及：`src-tauri/src/pty/manager.rs`（histories 缓冲 + get_history）、`src-tauri/src/web/server.rs`（handle_pty_ws 先回放）
+- 附带：新增 `test-replay.mjs` / `test-latency.mjs` 诊断脚本（项目根目录，可随时删除）
+
+### 修复：桌面端新建终端光标跳到第二行 + 清理 Console 噪音日志 + PTY 出生带正确尺寸
+
+- **现象**：桌面端新建终端，PowerShell 提示符画出来了，但光标落在第二行
+- **根因**：PTY 创建固定 80x24 → PowerShell 按 80 列画出提示符 → 前端 fit 后 resize 到实际尺寸 → ConPTY/PSReadLine 收到 resize 重绘当前行，光标掉到第二行
+- **修复**：PTY 一出生就带正确尺寸——
+  - `pty_create` / web `/api/terminal/create` 支持可选 `cols`/`rows`
+  - 前端记住上次终端尺寸（localStorage `cli-manager:last-term-size`），新建时直接传入；两端终端首次 fit 成功后保存尺寸
+  - 第二次起创建即正确尺寸 → 无事后 resize → 无重绘 → 光标稳在提示符后（第一次使用无记忆时仍可能一次 resize，属预期）
+- **日志清理**（Console 刷屏治理，诊断能力保留）：
+  - 删除循环内高频日志：`[persist] discoverSession/skip: dup/tombstone/restore skip` 系列（82 会话时刷几十屏）、gitStore 的 `syncProject/loadStatus` 调试 log、XTermTerminal 的 fit retry 过程日志
+  - 精简保留低频动作日志：createSession/closeSession（去大数组）、initSessionSync full pull（只打数量）
+  - 保留异常路径日志：`[ws]` 断线重连、`[echo] suspended`、resize 极端值拦截 —— 出问题时 F12 仍能定位
+- 涉及：`manager.rs`、`commands/terminal.rs`、`web/server.rs`、`api.ts`、`terminalStore.ts`、`XTermTerminal.tsx`、`WebApp.tsx`、`gitStore.ts`
+
+### 优化：web 端打字"即时手感"——local echo 放宽到多字符（中文 IME 上屏不再等 PTY 回显）+ web server 开 gzip（刷新快 3 倍）
+
+- **现象**：cli.xyuai.me（手机→VPS→frp→本地 17999）打字 0.1~0.5s 延迟；页面刷新慢
+- **根因 1（打字卡）**：上一轮 local echo 只对"单个 Unicode 字符"本地回显——中文 IME 上屏是**整串一次性到达**（如"你好"），被排除在本地回显外 → 等 PTY 回显 = 完整网络往返延迟
+- **修复 1**：放宽为"无控制字符 + ≤32 字符"全部本地乐观回显并记入 echoBuf 前缀去重（bash 对输入原样回显，中文词组也能消费干净、无双显示）；大段粘贴（>32 字符）仍不本地 echo 防错位；Tab 等控制字符仍不进 echoBuf。仅 web 端 `src/web/WebApp.tsx`
+- **根因 2（刷新慢）**：前端 bundle 1.26MB **未开 gzip**，走海外 VPS + frp 链路每刷新全量下载
+- **修复 2**：axum 挂 `tower-http::compression::CompressionLayer`（gzip）——JS 1.26MB → ~360KB（实测 HTML 响应 Content-Encoding: gzip ✓）；assets 已有 `max-age=31536000, immutable` 缓存头（登录后生效），刷新不再重复下载
+- 涉及：`src-tauri/Cargo.toml`（+compression-gzip）、`src-tauri/src/web/server.rs`（CompressionLayer）、`src/web/WebApp.tsx`
+- **说明**：local echo 保证"按下立即显示"（本地渲染）；PTY 实际收到字符执行仍有物理 RTT（frp 链路无法消除）
+
+### 修复：终端"每词一行"仍复现 —— 根因是 w/18 校验太松，cellWidth 未就绪的"中间错误值"（如 14 列）漏网写入 PTY（桌面 XTermTerminal + web WebTerminal 同步）
+
+- **现象**：web/桌面切到 Claude Code 会话，`docker / compose / logs / --tail / 50 zhihu` 每词一行，statusline 截断成 `|| ma` —— PTY cols 被写成 ~14
+- **根因**：上一轮 safeFit 三重防御的**合理性校验阈值 `w/18` 太松**。cellWidth 未就绪时 fit 算出"容器宽但 cols 偏小"的中间错误值（250px 容器算 14 列），而 250px 的阈值是 `floor(250/18)=13` → **14 > 13 校验放行**，且 fit() 内部触发的 onResize 用同一套松校验 → 中间错误值写入 PTY
+- **修复**：
+  1. **cellWidth 就绪门控（核心）**：canvas 首帧渲染（onRender）前，safeFit 只重试不 fit、onResize 一律拦截不写 PTY（`cellReadyRef` / `renderedOnce`）。cellWidth 未就绪时**根本不产生 resize 写入**，从源头杜绝中间错误值进 PTY
+  2. **阈值收紧双保险**：`w/18` → `w/12`（每字符 ~12px 估容量，真实 8.4px 留 30% 余量；cellWidth 就绪时正常 fit 不会被误拦，未就绪的 14 列对 250px 容器 → 14 < 20 拦截）
+  3. 挂载时序变为：`term.open` → 首帧渲染（onRender）→ `cellReady=true` → 首次正确 fit（此时 cellWidth 可信，一次算对）；display:none 挂载的 tab 不渲染 → 不写 PTY（保持创建时默认 80 列，不会每词一行）→ 切 tab 可见后首帧渲染再 fit
+- **已有损坏会话**：刷新页面/切换 tab 后，fit 会把正确 cols 写回 PTY，statusline 立即恢复；已 wrap 的旧文本不会重排（终端特性），关闭重开该会话即可完全恢复
+- 双端同步：`src/components/XTermTerminal.tsx` + `src/web/WebApp.tsx`
+
+### 修复：web 端 local echo 中文输入双重显示（手机远程打字"你"→"你你"）
+
+- **根因**：乐观回显只把**单字节 ASCII** 记入 echoBuf 参与去重；中文/多字节字符（IME 上屏、粘贴）本地显示后不进 echoBuf，PTY 回显时无法前缀消费 → 双重显示
+- **修复**：改为"**单个 Unicode 码点 + 无控制字符**"才本地 echo 并进 echoBuf（中文单字也去重）；多字符（IME 词组上屏/粘贴）不本地 echo 直接等 PTY 回显；Tab 等控制字符不进 echoBuf（bash 回显补全结果整行重写，残留 `\t` 无法消费会误触发 2s 超时暂停）；退格按 `Array.from` 码点弹出（emoji 代理对不再被切半个）
+- 仅 web 端：`src/web/WebApp.tsx`
+
+### 修复：终端再次"每词一行"——safeFit 三重防御（桌面 XTermTerminal + web WebTerminal 同步）
+
+- **现象**：切到 Claude Code 会话 tab，文字堆成一列（statusline 被截断成 "|| ma / max..."），说明 PTY/xterm 前端 cols 又被设成极小值
+- **根因**：上次修复的 safeFit 有 3 个漏洞：
+  1. **重试计数共享**：`display:none` 的非活跃 tab 挂载时"容器不可见"重试把计数耗到上限，切 tab 变可见后首次 fit（cellWidth 未就绪）算错 cols，可用的"不合理 cols 重试"额度只剩 2-3 次，还没等 cellWidth 就绪就放弃重试
+  2. **fit() 改坏前端不回滚**：`fit()` 在 cellWidth 未就绪时直接把 xterm 前端 cols 改成小值，即使拦截不写 PTY，**前端也按窄列 wrap 已有输出** → 每词一行；且容器尺寸不再变化时 ResizeObserver 不触发，永远不恢复（"打开 F12 才恢复"的真相）
+  3. **`w>200` 才校验**：容器窄（<200px）或瞬时窄时小 cols 直接放行
+- **修复**：
+  - 容器不可见 / cols 不合理**两套独立重试计数**（10 次 / 12 次）
+  - fit 算出不合理 cols 时**立即把前端 cols 回滚到 lastGoodDims**，杜绝前端按窄列 wrap
+  - 容器过窄（w<200 或 h<80）**跳过 fit 保留当前 cols**，等 ResizeObserver 在尺寸稳定后再 fit
+  - **`onRender` 一次性 fit**：canvas 首帧渲染后 cellWidth 就绪，是 fit 正确的可靠信号（display:none 时 canvas 不渲染，切 tab 变可见后首次渲染触发）
+- 双端同步修改：`src/components/XTermTerminal.tsx` + `src/web/WebApp.tsx`
+
+### 优化：web 端打字"本地手感"（local echo 乐观回显 + 超时暂停检测，根治远程延迟体感）
+
+- **现象**：手机经 cli.xyuai.me 打字，虽然输入已走 WS（少一次往返），但仍等 PTY 回显才显示——每个字符 1 个完整网络往返（RTT 500ms+），感觉"不像本地打字"
+- **根因**：xterm 真实终端必须把字符发给 PTY 等它回显，物理 RTT（VPS 在海外）无法消除；dsh 觉得快是因为它是个普通输入框（字符浏览器本地渲染，回车才发送，本地触发的是"即时"的——而真实终端无"本地渲染，回车发送"的机制，每个字符都要 PTY 确认）
+- **修复（WebTerminal local echo 三重机制）**：
+  - **乐观回显**：`onData` 可打印字符**立即本地 `term.write` 显示**，不等 PTY 回显；同时维护 `echoBuf` 记录已本地显示的字符，用于后续去重
+  - **智能去重**：`onPtyOutput` 收到回显时，按前缀消费与 `echoBuf` 匹配的字符（bash 默认逐字符回显，每个字符正好对上），只写剩余内容，避免双重显示
+  - **超时暂停**：本地 echo 的字符若 2s 内未被 PTY 回显消费（密码输入 `stty -echo`、Claude Code/vim TUI 自绘不回显），自动暂停本地 echo，避免密码明文泄漏和字符闪现；用户按回车提交命令时恢复
+  - 退格/回车/控制序列不本地 echo，退格只清 echoBuf（bash 会回显退格序列，本地也删会双删乱屏）
+- **限制**：桌面端本地 PTY 回显已够快，不启用 local echo；WebTerminal 只在 web 浏览器端渲染
+
+
+### 优化：web 端打字延迟（手机远程访问）——输入走 WebSocket，不再每次击键 HTTP POST
+
+- **现象**：手机浏览器经 cli.xyuai.me（HTTPS → VPS → frp 穿透 → 本地 17999）打字，回显延迟 >100ms
+- **根因**：web 端 `terminalWrite` 每次击键发一次 `HTTP POST /api/terminal/write`——每次都是 手机→VPS→本地 的完整往返 + 可能的 TLS 握手（≈2×RTT + 握手开销）
+- **修复（复用已建立的输出 WS 做双向）**：
+  - 后端 `handle_pty_ws` 用 `tokio::select!` 同时监听输出流 + 客户端消息；收到 `{"type":"write","data":"..."}` 直接 `pty.write`
+  - 前端 `terminalWrite`：web 模式下若该 session 的 WS 连接已 OPEN，通过 WS 单向推送（≈1×RTT，无握手），否则回退 HTTP POST（首次击键 WS 未建立时兜底）
+- **效果**：打字延迟从「2×RTT + TLS 握手」降到「1×RTT」，frp 穿透链路的协议开销减半
+- **说明**：物理网络 RTT（手机→VPS→本地）无法消除，若链路本身 RTT 接近 100ms，实际体感仍可能略超；此优化已做到软件层极限
+- 桌面 exe 端不受影响（本就走 invoke 直连）
+
+### 修复：终端每词一行（桌面+web）真正根因 = cellWidth 未就绪算出"中间错误列数"，F12 才触发重算
+
+- **现象**：终端（尤其点击侧边栏会话打开 Claude Code / Codex）命令、对话内容逐字/逐词换行（每行 2~7 个字符）挤成一团；**打开 F12 控制台后恢复正常**
+- **"打开 F12 就恢复"是关键线索**：F12 改变窗口内 WebView 尺寸 → ResizeObserver 触发重新 fit → 才把正确 cols 写进 PTY。说明 PTY 的 cols 从一开始就是错的，且之后容器尺寸不变、ResizeObserver 不触发 → 一直错着
+- **真正根因**：xterm 的 `cellWidth`（字符宽）在 canvas 首次渲染前未就绪，FitAddon 的 `fit()` 会算出**"容器明明很宽、cols 却偏小"的中间错误值**（约 15~40 列，不是极端 2 列）——它不小到触发旧逻辑 `<10` 的重试/过滤，于是直接被写入 PTY → 终端按十几列排版 → 每词一行
+- **修复（动态合理性校验，桌面 XTermTerminal + web WebTerminal 双端同源）**：
+  - 原固定阈值 `<10` 改为动态阈值：容器宽 >200px 时，若算出 `cols < 容器宽/18`（不足应容纳列数的一半）视为 cellWidth 未就绪 → **不写入 PTY** + 延迟 200ms 重试（最多 8 次），直到 cellWidth 就绪算出正确列数
+  - `onResize` 发送前同样做动态校验，异常值直接拦截
+  - 挂载后延迟补 fit（RAF + 250ms + 800ms），保证 cellWidth 就绪后最终 fit 一次，不再依赖"碰巧容器尺寸变化"
+- **效果**：新开的终端（桌面 exe + 浏览器 web）不再每词一行，也不需要开 F12 才恢复；旧会话（PTY 已是小列数）关闭重开即可
+- **说明**：上一轮只修了 web 端 WebTerminal 缺 safeFit 的极端 cols=2 路径，未覆盖"cellWidth 中间错误值"这条更隐蔽的主因——本次双端一起补齐
+
+### 修复 + 诊断：web 端会话持久化两问题（删除刷新又出现 / 新建刷新消失）
+
+- **全量诊断日志**：关键路径加 `[persist]` 前缀 logWarn——`initSessionSync` 拉到的后端全量列表 + 墓碑、`discoverSession` 注入/跳过原因（id 去重 / cwd 去重 / 墓碑）、`restoreSessions` localStorage 内容 + activeCwdSet + 每 session 处置决策、`closeSession`/`createSession` 持久化状态。打开浏览器 F12 → Console 就能看到
+- **墓碑扩展 cwd**：之前只记录 id，但"删除后刷新又出现"可能是**同 cwd 的另一个 PTY**（底部面板旧会话 / 历史重复）被注入主栏——id 墓碑挡不住；改为记录 {id, cwd}，`discoverSession` 注入时同时检查 cwd 墓碑
+- **墓碑 TTL 30→60 秒**：给更多时间让后端 PTY 真正被杀掉，减少过期后复活窗口
+- **问题一：删除会话后立即刷新，又"复活"了**——`closeSession` 先移除 UI + 写 localStorage，再异步杀后端 PTY；用户立刻刷新时 PTY 还没被杀掉（或 kill 失败被 catch 吞掉），刷新后 `initSessionSync` 从后端拉全量活跃会话又把还活着的会话注入回来
+- **修复：删除墓碑**——`terminalStore` 新增 localStorage 墓碑集合（`cli-manager:deleted-sessions`，TTL 60s）：删除会话时同步把 session id + cwd 落盘；`discoverSession`/`restoreSessions` 对墓碑中的 id/cwd 跳过注入/恢复；`initSessionSync` 全量拉取后清理墓碑（后端已无该会话即移除，防无限累积）
+- **问题二：新建通用终端（无项目/cwd、标题 Terminal）刷新后消失**——`restoreSessions` 的"孤儿清理"（无 projectId+cwd+默认标题即跳过）把用户主动新建的通用终端误当历史污染清掉；`initSessionSync` 又跳过所有 cwd=null 会话 → 两头都不恢复
+- **修复：孤儿清理收窄**——只清理 `discovered: true` 的会话（跨端注入的临时会话被误持久化的残留）；用户主动新建的通用终端（discovered 未设）正常恢复
+- **顺带修复一：`restorePanelSessions` 重建面板终端漏传 `panel: true`**——重建的 PTY 变主栏会话，`initSessionSync` 会把它当主栏会话重复注入；补上 panel 标记保持身份一致
+- **顺带修复二：`saveSessions` 用过滤后的列表覆盖 store 实时状态**——调用方已 set 完整列表（含 discovered 跨端会话），saveSessions 再 setState 会把跨端注入的临时会话从当前 UI 误删（下次全量同步前一直缺失）；改为只持久化不覆盖
+- **顺带修复三：`savePanelSessions` 未过滤 discovered**——面板里的跨端注入临时会话被误持久化，刷新后被 restorePanelSessions 重建"复活"；改为只持久化用户主动创建的会话
+- **📌 本轮修复（2026-08-22）：墓碑清理逻辑反了 + PTY 每刷新泄漏一条**——日志铁证 `initSessionSync full pull {"tombstones":[]}` 墓碑被提前清空：`pruneDeletedSessions` 只保留"后端仍活跃 id"的墓碑，但用户删的会话 id 已被 pty_close 杀掉（不在后端）→ 墓碑连同 cwd 标记一起被删 → 后端残留的同 cwd 旧 PTY 刷新时全量注入 → 表现"删了又出现"。同时后端积累 44 个活跃 PTY，根因是 restoreSessions 每次刷新对 cwd=null 会话重建新 PTY（旧的不杀）→ 每刷新泄漏一条
+  - **修复：墓碑不再主动 prune**——删掉 `pruneDeletedSessions` 调用，墓碑只靠 TTL 60 秒自然过期清理，cwd 墓碑能持续挡住同 cwd 残留 PTY 的注入
+  - **修复：restoreSessions 优先复用后端同 id 活跃 PTY**——刷新时后端该会话还活着，直接接管（id 不变）而非 terminalCreate 重建，杜绝每刷新泄漏一条 PTY；localStorage 里的 cwd=null 通用终端刷新后以原 id 恢复，不再每刷新增加一个残留 PTY
+  - **效果**：删除后刷新不再复活；新建后刷新稳定显示；后端 PTY 不再越积越多（已积累的 44 个需手动关闭标签清理）
+- **🔧 再修（2026-08-22）：新建终端不按同类分组，被扔到标签栏最后**——上一轮"修复六"加的去重逻辑（防 created 广播竞态导致重复标签）引入回归：`createSession` 用**含自身**的数组算 `insertIndex`，而 created 广播通常已抢先 `discoverSession` 把新会话 append 到末尾 → 从后往前找"同组最后"第一个命中的是它自己 → 插入位置算到末尾 → 新建的通用 Terminal 没和前面同类 Terminal 排一起
+  - **修复**：先 `dedup`（过滤掉已抢先注入的同 id 会话），再基于 `dedupSessions`（不含自身）计算同项目/同通用组的插入位置；分屏（`splits` 记录，不入 sessions 数组）、底部面板（append 语义）、`discoverSession` 注入（本就基于不含自身的列表）、`restoreSessions` 重组（组聚集 + 通用放最后）已排查均无此问题
+
+### 修复：web 端终端"每词一行"（FitAddon 在不可见容器算出 cols=2 写入 PTY）
+
+- **现象**：浏览器（127.0.0.1:17999 / 手机 cli.xyuai.me）主区域 Claude Code 等程序每个单词单独换行，桌面 dev 窗口正常
+- **根因**：xterm FitAddon 的 `proposeDimensions` 在容器**不可见**（`display:none` 非活跃 tab / 浏览器加载时布局未完成宽为 0）时算出 `cols = max(2, ...)` = 2 列，该值经 `onResize → terminalResize` 写入 PTY → 终端按 2 列排版 → 每词一行；桌面端挂载时序不同所以没触发
+- **修复一（前端 XTermTerminal）**：新增 `safeFit`——容器不可见时跳过 fit（保持初始 80 列）并少量重试，容器变可见后由 ResizeObserver / isActive 切换触发正确 fit；`onResize` 过滤 cols<10 / rows<2 的极端 resize 不写入 PTY；初始 resize 仅当算出的 dims 合理才发送
+- **修复二（后端 manager.rs）**：`resize` 加极端值保护（cols clamp 8-1000, rows clamp 2-300），兜底其他客户端路径传入的异常尺寸
+- **诊断**：fit 跳过/极端列数时打 `logWarn`（web 端走浏览器 console），便于定位剩余布局问题
+
 ### 修复：终端文字排版"堆在一起"（xterm 行距）
 
 - xterm.js 未配 `lineHeight`（默认 1.0），Cascadia Code 字体行距偏紧，终端输出文字挤在一起

@@ -68,6 +68,9 @@ pub struct PtyManager {
     app_handle: Arc<Mutex<Option<AppHandle>>>,
     /// 会话元数据（cwd/shell/env_vars），供 list 接口重新发现活跃会话。
     session_meta: Arc<Mutex<HashMap<String, SessionMeta>>>,
+    /// 输出回放缓冲（每会话最近 ~512KB 原始输出字节）：web 端 WS 连接/重连时先整段
+    /// 回放再接实时流 —— 解决"刷新页面/断线后终端空白卡半中央"（此前错过的输出永远补不回来）。
+    histories: Arc<Mutex<HashMap<String, Arc<Mutex<Vec<u8>>>>>>,
 }
 
 impl PtyManager {
@@ -79,7 +82,18 @@ impl PtyManager {
             broadcast_subs: Arc::new(Mutex::new(Vec::new())),
             app_handle: Arc::new(Mutex::new(None)),
             session_meta: Arc::new(Mutex::new(HashMap::new())),
+            histories: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// 取会话的输出回放缓冲快照。WS 连接建立时先整段发给客户端再进入实时转发，
+    /// 订阅发生在快照之前，快照之后的新输出已在 channel 排队 —— 无缝衔接、无重叠。
+    pub fn get_history(&self, session_id: &str) -> Option<Vec<u8>> {
+        let map = self.histories.lock().unwrap();
+        let buf = map.get(session_id)?;
+        let data = buf.lock().unwrap().clone();
+        drop(map);
+        Some(data)
     }
 
     /// 返回所有活跃会话的元数据（供 web 端重新发现 exe 已开的终端）。
@@ -154,6 +168,8 @@ impl PtyManager {
         env_vars: Option<HashMap<String, String>>,
         shell: Option<&str>,
         panel: bool,
+        initial_cols: Option<u16>,
+        initial_rows: Option<u16>,
         app_handle: AppHandle,
     ) -> Result<(), String> {
         let env_count = env_vars.as_ref().map(|vars| vars.len()).unwrap_or(0);
@@ -166,10 +182,13 @@ impl PtyManager {
         let broadcast_shell = shell.map(|s| s.to_string());
         let broadcast_env_vars = env_vars.clone();
         let pty_system = native_pty_system();
+        // 初始尺寸：前端传入"记忆的上次终端尺寸"，让 PTY 一出生就是正确大小 ——
+        // 避免"创建(80x24) → PowerShell 画完提示符 → 前端 fit 再 resize"触发
+        // ConPTY/PSReadLine 重绘，光标跳到第二行的问题。
         let pair = pty_system
             .openpty(PtySize {
-                rows: 24,
-                cols: 80,
+                rows: initial_rows.unwrap_or(24).clamp(2, 300),
+                cols: initial_cols.unwrap_or(80).clamp(8, 1000),
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -221,6 +240,12 @@ impl PtyManager {
         let status_event = format!("pty-status-{session_id}");
         let status_map = self.statuses.clone();
         let subscribers_map = self.subscribers.clone();
+        // 回放缓冲：本会话从出生开始的全部输出（读线程持续 append，超 512KB 裁掉最旧）
+        let history_buf = Arc::new(Mutex::new(Vec::<u8>::with_capacity(64 * 1024)));
+        self.histories
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), history_buf.clone());
         let child_for_thread = child.clone();
         let session_id_owned = session_id.to_string();
         // 读线程退出时广播 Status 生命周期事件（含退出码）。PtyManager 是 Clone（字段全 Arc），便宜。
@@ -270,6 +295,14 @@ impl PtyManager {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
+                        // 回放缓冲：append 并裁剪到 512KB（保留最新，供 WS 重连时整段回放）
+                        if let Ok(mut h) = history_buf.lock() {
+                            h.extend_from_slice(&buf[..n]);
+                            if h.len() > 512 * 1024 {
+                                let drop = h.len() - 512 * 1024;
+                                h.drain(..drop);
+                            }
+                        }
                         // Base64 encode raw bytes to preserve all control characters (including ESC)
                         let encoded = STANDARD.encode(&buf[..n]);
                         let _ = app_handle.emit(&output_event, encoded.clone());
@@ -326,6 +359,8 @@ impl PtyManager {
                 }
                 subs.remove(&session_id_owned);
             }
+            // 会话已退出：回放缓冲一并清理（终端没了，历史无意义）
+            manager_for_thread.histories.lock().unwrap().remove(&session_id_owned);
 
             // 广播生命周期 Status 事件（跨端：桌面 emit + Web /ws/sessions）。
             // 注意在 emit 之前广播：broadcast 用 clone，emit 消费 new_status。
@@ -394,6 +429,10 @@ impl PtyManager {
     }
 
     pub fn resize(&self, session_id: &str, cols: u16, rows: u16) -> Result<(), String> {
+        // 极端值保护：FitAddon 在不可见容器上会算出 cols=2，写入 PTY 会破坏终端排版
+        // （如 Claude Code 按 2 列排版 -> 每词一行）。clamp 到合理范围作为兜底。
+        let cols = cols.clamp(8, 1000);
+        let rows = rows.clamp(2, 300);
         let sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get(session_id)

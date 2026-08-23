@@ -40,4 +40,4 @@ rusqlite = { version = "0.31", features = ["bundled"] }
 rayon = "1.10"
 # Web 模式（dsh web 同款）：axum HTTP/WebSocket 服务
 axum = { version = "0.7", features = ["ws", "json"] }
-tower-http = { version = "0.5", features = ["fs", "cors", "trace"] }
+tower-http = { version = "0.5", features = ["fs", "cors", "trace", "compression-gzip"] }

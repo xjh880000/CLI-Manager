@@ -111,14 +111,11 @@ export const useGitStore = create<GitStore>((set) => ({
     if (!silent) set({ loading: true });
     set({ currentProjectPath: projectPath });
     try {
-      console.log("[GitStore] loadStatus calling backend:", projectPath);
       const payload = await gitStatus(projectPath);
       // 如果期间有更新的请求，丢弃这个过期响应
       if (seq !== _gitRequestSeq) {
-        console.log("[GitStore] ignoring stale response for:", projectPath);
         return;
       }
-      console.log("[GitStore] loadStatus result:", JSON.stringify(payload));
       set({
         branch: payload.branch,
         files: payload.files,
@@ -177,14 +174,11 @@ export const useGitStore = create<GitStore>((set) => ({
 
   syncProject: (projectPath) => {
     const current = useGitStore.getState();
-    console.log("[GitStore] syncProject called:", { projectPath, currentPath: current.currentProjectPath, isGitRepo: current.isGitRepo });
     if (current.currentProjectPath === projectPath) {
-      console.log("[GitStore] syncProject: path unchanged, skipping");
       return; // no change
     }
     if (!projectPath) {
       // tab has no project → clear everything
-      console.log("[GitStore] syncProject: no project path, clearing");
       // 同时清除文件树选中状态，避免旧文件预览残留
       useFileTreeStore.getState().clearSelection();
       set({
@@ -200,7 +194,6 @@ export const useGitStore = create<GitStore>((set) => ({
       return;
     }
     // project changed → clear old data, then load new
-    console.log("[GitStore] syncProject: path changed, loading status for:", projectPath);
     // 清除旧项目的文件树选中状态（文件预览等）
     useFileTreeStore.getState().clearSelection();
     set({

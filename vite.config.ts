@@ -18,6 +18,22 @@ export default defineConfig(async () => ({
     },
   },
 
+  // 构建时间戳：前端 console.log 输出，用于确认浏览器加载的 bundle 版本
+  define: {
+    __BUILD_TIME__: JSON.stringify(new Date().toISOString()),
+  },
+
+  build: {
+    rollupOptions: {
+      output: {
+        // 文件名带构建时间戳：内容 hash 理论上应随内容变化，但曾出现两次不同内容
+        // 同名的情况（浏览器 immutable 缓存导致手机端永远拿不到新代码）——时间戳强制破缓存
+        entryFileNames: `assets/[name]-[hash]-${Date.now().toString(36)}.js`,
+        chunkFileNames: `assets/[name]-[hash]-${Date.now().toString(36)}.js`,
+      },
+    },
+  },
+
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //
   // 1. prevent Vite from obscuring rust errors

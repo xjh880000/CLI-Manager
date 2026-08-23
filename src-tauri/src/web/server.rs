@@ -3,6 +3,7 @@
 //! 访问密码：`CLI_MANAGER_WEB_PASSWORD` 环境变量，默认 `weilai14`（dsh 同款）。
 
 use crate::pty::manager::PtyManager;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use axum::{
     extract::{Path, Query, State, WebSocketUpgrade},
     http::{header, HeaderMap, StatusCode, Uri},
@@ -14,6 +15,7 @@ use log::{error, info, warn};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
+use tower_http::compression::CompressionLayer;
 use tower_http::cors::CorsLayer;
 
 /// Web 服务共享状态。PtyManager 与桌面模式是同一实例。
@@ -33,6 +35,9 @@ pub struct CreateBody {
     env_vars: Option<HashMap<String, String>>,
     shell: Option<String>,
     panel: Option<bool>,
+    /// 初始终端尺寸（可选）：让 PTY 一出生就是正确大小，避免创建后 resize 触发重绘
+    cols: Option<u16>,
+    rows: Option<u16>,
 }
 
 #[derive(Deserialize)]
@@ -176,6 +181,8 @@ async fn create_terminal(
         body.env_vars,
         body.shell.as_deref(),
         body.panel.unwrap_or(false),
+        body.cols,
+        body.rows,
         app_handle,
     ) {
         Ok(()) => Json(serde_json::json!({ "session_id": session_id })).into_response(),
@@ -271,13 +278,47 @@ async fn handle_pty_ws(mut socket: axum::extract::ws::WebSocket, session_id: Str
         }
     };
     info!("web ws connected: session_id={}", session_id);
-    while let Some(chunk) = rx.recv().await {
-        if socket
-            .send(axum::extract::ws::Message::Text(chunk))
-            .await
-            .is_err()
-        {
-            break;
+    // 回放缓冲：先把该会话此前的全部输出整段发给客户端（base64，与实时流同格式），
+    // 再进入实时转发循环 —— 刷新页面/断线重连不再"空白卡半中央"等新输出。
+    // 订阅（subscribe_output）发生在上面、快照在此之前之后的新输出已在 channel 排队，
+    // 因此回放与实时流无缝衔接、无重叠无丢失。
+    if let Some(history) = state.pty.get_history(&session_id) {
+        if !history.is_empty() {
+            let encoded = STANDARD.encode(&history);
+            let msg = serde_json::json!({ "type": "output", "data": encoded }).to_string();
+            if socket
+                .send(axum::extract::ws::Message::Text(msg))
+                .await
+                .is_err()
+            {
+                return;
+            }
+        }
+    }
+    loop {
+        tokio::select! {
+            // 输出流 → 推给客户端（现有逻辑）
+            Some(chunk) = rx.recv() => {
+                if socket.send(axum::extract::ws::Message::Text(chunk)).await.is_err() {
+                    break;
+                }
+            }
+            // 客户端消息 → 解析处理（双向：输入也走 WS，避免每次击键 HTTP POST 的延迟）
+            recv_res = socket.recv() => {
+                match recv_res {
+                    Some(Ok(axum::extract::ws::Message::Text(text))) => {
+                        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) {
+                            if parsed.get("type").and_then(|v| v.as_str()) == Some("write") {
+                                if let Some(data) = parsed.get("data").and_then(|v| v.as_str()) {
+                                    let _ = state.pty.write(&session_id, data);
+                                }
+                            }
+                        }
+                    }
+                    Some(Ok(axum::extract::ws::Message::Close(_))) | Some(Err(_)) | None => break,
+                    _ => {}
+                }
+            }
         }
     }
     let _ = socket.send(axum::extract::ws::Message::Close(None)).await;
@@ -560,6 +601,8 @@ pub fn build_router(state: WebState) -> Router {
         .route("/ws/sessions", get(sessions_ws))
         .fallback(frontend_handler)
         .layer(CorsLayer::permissive())
+        // gzip 压缩：前端 bundle 1.26MB → ~360KB，手机/海外 frp 链路刷新快 3 倍+
+        .layer(CompressionLayer::new())
         .with_state(state)
 }
 

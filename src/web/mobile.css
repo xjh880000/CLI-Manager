@@ -179,3 +179,13 @@
 .ui-history-close-btn {
   display: none;
 }
+
+/* ===== 触摸设备：xterm 手指滚动 ===== */
+/* 注意：不能用 z-index 把 .xterm-viewport 提到 canvas 之上 —— xterm 会把主题背景色
+   画在 viewport 上，提上去会把整个终端遮成黑屏（踩过坑）。手指滚动由 XTermTerminal
+   里的 touchstart/touchmove 手动处理：位移换算成 viewport.scrollTop。 */
+@media (pointer: coarse) {
+  .xterm .xterm-viewport {
+    -webkit-overflow-scrolling: touch;
+  }
+}

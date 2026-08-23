@@ -190,6 +190,16 @@
   padding: 6px 4px;
   background: var(--bg-primary, #1a1b26);
   border-radius: 0 0 10px 10px;
+  /* 手机端：终端内触摸滚动手动处理（WebTerminal），阻止滚动链拖动整页产生橡皮筋 */
+  overscroll-behavior: contain;
+}
+
+/* 手机触摸滚动核心：xterm 的触摸落点在 canvas 绘制层（.xterm-screen），而可滚动的
+   .xterm-viewport 被压在下面收不到触摸 —— 桌面靠滚轮事件转发，手机手指拖动没人处理。
+   这里把 viewport 提到 canvas 之上，手指直接滚动原生滚动容器（自带惯性、跟手）。 */
+.web-term .xterm .xterm-viewport {
+  z-index: 5 !important;
+  -webkit-overflow-scrolling: touch;
 }
 
 .web-empty {

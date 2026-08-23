@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { terminalWrite, terminalResize, onPtyOutput } from "../lib/api";
+import { terminalWrite, terminalResize, onPtyOutput, saveLastTermSize, isTauri } from "../lib/api";
 import { getTerminalTheme, getTerminalBackground } from "../lib/terminalThemes";
 import { useCommandHistoryStore } from "../stores/commandHistoryStore";
 import { useTerminalStore } from "../stores/terminalStore";
@@ -32,6 +32,96 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
   // PTY output batching
   const outputQueueRef = useRef<string[]>([]);
   const outputRafRef = useRef<number | null>(null);
+  // 容器不可见（display:none 非活跃 tab）时的重试计数
+  const fitRetryRef = useRef(0);
+  // cellWidth 未就绪导致 fit 算出不合理 cols 时的重试计数（与上面分开，
+  // 避免 display:none 阶段把计数耗尽后 cols 重试额度不够）
+  const fitBadColsRetryRef = useRef(0);
+  // 最近一次合理的 cols/rows：fit 算出异常小值时立即把前端回滚到这里，
+  // 防止 xterm 前端按窄列 wrap 已有内容（Claude Code 输出堆成每词一行）
+  const lastGoodDimsRef = useRef<{ cols: number; rows: number } | null>(null);
+  // cellWidth 是否已就绪：canvas 首帧渲染后（onRender 触发）cellWidth 才可信。
+  // 未就绪时 fit 算出的"中间错误值"（容器宽但 cols 偏小 15~40）能通过 w/18 校验
+  // 写入 PTY → 每词一行。门控：就绪前不 fit 不写 PTY。
+  const cellReadyRef = useRef(false);
+
+  // 鲁棒 fit：容器不可见（display:none 的非活跃 tab / 浏览器加载时布局未完成宽为 0）
+  // 时跳过并少量重试，避免 FitAddon 在 0 宽容器上算出 cols=2 写入 PTY，
+  // 导致 Claude Code 等程序按极小列宽排版（每词一行）。
+  // 容器变可见后由 ResizeObserver / isActive 切换再次触发正确 fit。
+  //
+  // ⚠️ 重点：cellWidth（字符宽）在 xterm canvas 首次渲染前未就绪，fit 会算出
+  // "容器明明很宽、cols 却很小"的中间错误值（如 15~40 列）——它不小到触发 <10
+  // 的旧重试，也没有被 onResize 过滤，于是直接写进 PTY，之后容器尺寸不变、
+  // ResizeObserver 不触发 → 终端一直按小列排版（表现：用户打开 F12 改变窗口
+  // 尺寸，触发重算才恢复正常）。这里用"cols×字符宽应接近容器宽"的动态阈值
+  // 判断异常并重试，直到 cellWidth 就绪。
+  const safeFit = (force = false) => {
+    const container = containerRef.current;
+    const fitAddon = fitAddonRef.current;
+    const terminal = terminalRef.current;
+    if (!container || !fitAddon || !terminal) return;
+    const w = container.offsetWidth;
+    const h = container.offsetHeight;
+    // cellWidth 未就绪（canvas 首帧未渲染，display:none 挂载 / 字体未加载）：
+    // fit 会算出"容器宽但 cols 偏小"的中间错误值（如 250px 容器算出 14 列），
+    // 且 fit() 内部会触发 onResize —— 一旦这个值通过校验写入 PTY 就是每词一行。
+    // 干脆不 fit，只少量重试；等 canvas 首帧渲染（onRender → cellReadyRef=true）后
+    // 再真正 fit（此时 cellWidth 可信，一次算对）。
+    if (!cellReadyRef.current) {
+      if (fitBadColsRetryRef.current < 12) {
+        fitBadColsRetryRef.current++;
+        setTimeout(() => safeFit(true), 200);
+      }
+      return;
+    }
+    // 容器不可见（display:none 非活跃 tab / 布局未完成宽高为 0）：
+    // 跳过 fit 保留当前 cols，稍后重试。此计数只统计"不可见"，与 cols 异常分开。
+    if (w <= 0 || h <= 0) {
+      if (fitRetryRef.current < 10) {
+        fitRetryRef.current++;
+        setTimeout(() => safeFit(force), 150);
+      }
+      return;
+    }
+    // 容器可见但过窄（<200px 或高 <80px）：可能布局未稳定 / 面板折叠瞬间，
+    // 此时 fit 算出的 cols 本就偏小且容易继续错下去。跳过 fit 保留当前 cols，
+    // 由 ResizeObserver / onRender / 重试在尺寸稳定后再正确 fit。
+    if (w < 200 || h < 80) {
+      if (fitRetryRef.current < 10) {
+        fitRetryRef.current++;
+        setTimeout(() => safeFit(true), 150);
+      }
+      return;
+    }
+    fitAddon.fit();
+    const dims = fitAddon.proposeDimensions();
+    if (dims) {
+      // 合理性校验：cellWidth 未就绪时 fit 会算出"容器宽但 cols 明显偏小"的中间错误值
+      // （15~40 甚至 2）。14px Cascadia 每字符约 8.4px，行高 1.2 → 每行约 20px；
+      // 按每字符 ~12px 估容量的下限（真实 ~8.4px，留 30% 余量，cellWidth 就绪时不会误拦）：
+      // 低于它说明 cellWidth 未就绪（如 250px 容器正确 29 列、错误值 14 列 < 20 拦截）。
+      const minCols = Math.floor(w / 12);
+      const minRows = Math.floor(h / 32);
+      if (dims.cols < Math.min(minCols, 20) || dims.rows < Math.min(minRows, 8)) {
+        // 关键：fit() 已经改坏了 xterm 前端 cols（即使不写 PTY，前端也按窄列 wrap
+        // 已有输出导致每词一行）。立即把前端回滚到最近一次合理尺寸，避免显示堆叠。
+        if (lastGoodDimsRef.current) {
+          terminal.resize(lastGoodDimsRef.current.cols, lastGoodDimsRef.current.rows);
+        }
+        if (fitBadColsRetryRef.current < 12) {
+          fitBadColsRetryRef.current++;
+          setTimeout(() => safeFit(true), 250);
+        }
+        return;
+      }
+      lastGoodDimsRef.current = { cols: dims.cols, rows: dims.rows };
+      fitBadColsRetryRef.current = 0;
+      // 记忆尺寸：下次新建 PTY 直接以此出生，避免创建后 resize 触发重绘（光标跳第二行）
+      saveLastTermSize(dims.cols, dims.rows);
+    }
+    fitRetryRef.current = 0;
+  };
 
   const scheduleFit = (force = false) => {
     if (fitRafRef.current !== null) {
@@ -40,11 +130,9 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     fitRafRef.current = requestAnimationFrame(() => {
       fitRafRef.current = null;
       const container = containerRef.current;
-      const fitAddon = fitAddonRef.current;
-      if (!container || !fitAddon) return;
+      if (!container) return;
       if (!force && (!isActiveRef.current || isComposingRef.current)) return;
-      if (container.offsetWidth <= 0 || container.offsetHeight <= 0) return;
-      fitAddon.fit();
+      safeFit();
     });
   };
 
@@ -101,10 +189,22 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     // 注意：minimumContrastRatio 仅 Canvas 渲染器支持，WebGL 不支持
     // 因此不使用 WebGL Addon，改用默认 Canvas 渲染器以保证文字始终可读
 
-    fitAddon.fit();
     terminalRef.current = terminal;
     fitAddonRef.current = fitAddon;
+    safeFit(true);
     terminal.focus();
+
+    // cellWidth 就绪的可靠信号：canvas 首次渲染后 onRender 触发，此时 fit 才能算出正确 cols。
+    // display:none（非活跃 tab）挂载时 canvas 不渲染 → onRender 不触发 → cellReadyRef 保持
+    // false → safeFit 不 fit、onResize 不写 PTY（PTY 保持创建时默认 80 列，不会每词一行）；
+    // 切 tab 变可见后首次渲染触发 → cellReadyRef=true → 立即做一次正确 fit。首次渲染后再靠
+    // ResizeObserver / safeFit 重试链兜底。
+    const renderDisposable = terminal.onRender(() => {
+      if (!cellReadyRef.current) {
+        cellReadyRef.current = true;
+        scheduleFit(true);
+      }
+    });
 
     const copySelection = async () => {
       const selection = terminal.getSelection();
@@ -155,8 +255,54 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     const addCommand = useCommandHistoryStore.getState().addCommand;
     const getProjectId = () => useTerminalStore.getState().sessions.find((s) => s.id === sessionId)?.projectId ?? null;
 
+    // ===== local echo（仅 web 远程场景启用）=====
+    // 桌面本地 PTY 回显 <10ms 无需此机制；web 走 frp 链路 RTT 300ms+，等回显打字像卡顿。
+    // 原理：可打印文本本地立即显示（term.write）并记入 echoBuf，PTY 回显到达时按前缀
+    // 消费去重（bash 逐字符回显正好对上）；TUI 自绘（Claude Code 重绘含 \x1b）覆盖本地
+    // echo，清空不暂停；2s 内完全无回显（stty -echo 密码场景）自动暂停防明文泄漏。
+    const isWebRemote = !isTauri();
+    let echoBuf = "";
+    let echoSuspended = false;
+    let echoTimer: ReturnType<typeof setTimeout> | null = null;
+    const armEchoCheck = () => {
+      if (echoTimer !== null) clearTimeout(echoTimer);
+      echoTimer = setTimeout(() => {
+        if (echoBuf.length > 0) {
+          echoSuspended = true;
+          echoBuf = "";
+          logWarn("[echo] local echo suspended (2s 内 PTY 回显未消费本地字符，疑似 stty -echo/密码场景)");
+        }
+      }, 2000);
+    };
+
     terminal.onData((data) => {
       terminalWrite(sessionId, data).catch((err) => reportPtyWriteError("onData", err));
+
+      // local echo：可打印文本（英文单键 / 中文 IME 上屏 / 短粘贴 ≤32 字符）本地即时显示；
+      // 控制序列/回车/退格交给 PTY 回显处理，避免画错光标或双删。
+      if (isWebRemote) {
+        if (data.startsWith("\x1b")) {
+          echoBuf = "";
+        } else if (data === "\r") {
+          echoBuf = "";
+          echoSuspended = false; // 提交新命令 → 回显模式恢复
+        } else if (data === "\x7f" || data === "\b") {
+          // 退格不画屏（bash 会回显退格序列），只从 echoBuf 弹出最后一个码点
+          const arr = Array.from(echoBuf);
+          arr.pop();
+          echoBuf = arr.join("");
+          if (!echoSuspended) armEchoCheck();
+        } else if (!echoSuspended) {
+          const hasControl = /[\x00-\x1f\x7f]/.test(data);
+          if (!hasControl && data.length <= 32) {
+            terminal.write(data);
+            echoBuf += data;
+            armEchoCheck();
+          } else {
+            echoBuf = "";
+          }
+        }
+      }
 
       if (data === "\r") {
         const cmd = inputBuffer.current;
@@ -176,6 +322,26 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
 
     // Sync resize to PTY
     terminal.onResize(({ cols, rows }) => {
+      // cellWidth 未就绪（canvas 首帧未渲染）期间 fit 算出的 cols 不可信：
+      // 一律拦截不写 PTY（写进去就是每词一行）。等 onRender 首帧后再放行。
+      if (!cellReadyRef.current) {
+        logWarn("Ignoring PTY resize before cellWidth ready", { sessionId, cols, rows });
+        return;
+      }
+      // 过滤极端尺寸：FitAddon 在不可见容器上会算出 cols=2，写入 PTY 会破坏终端排版
+      if (cols < 10 || rows < 2) {
+        logWarn("Ignoring tiny PTY resize", { sessionId, cols, rows });
+        return;
+      }
+      // cellWidth 未就绪时 fit 可能算出"容器宽但 cols 偏小"的中间错误值（15~40），
+      // 只过滤 <10 拦不住 → 写入 PTY 导致每词一行。按容器宽度动态校验（每字符 ~12px，
+      // 真实 ~8.4px 留余量），异常则不发送、并触发延迟重试。
+      const cw = containerRef.current?.offsetWidth ?? 0;
+      if (cw > 200 && cols < Math.floor(cw / 12)) {
+        logWarn("Ignoring implausible PTY resize (cols too small for container)", { sessionId, cols, rows, cw });
+        setTimeout(() => safeFit(true), 200);
+        return;
+      }
       terminalResize(sessionId, cols, rows).catch((err) => {
         logError("PTY resize failed in XTermTerminal", { sessionId, cols, rows, err });
       });
@@ -189,8 +355,36 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
       if (queue.length === 0) return;
 
       // Combine all queued chunks into a single write
-      const combined = queue.join("");
+      let combined = queue.join("");
       queue.length = 0;
+
+      // local echo 去重（仅 web 远程）：消费回显中与本地乐观回显重复的前缀
+      if (isWebRemote && echoBuf.length > 0) {
+        let i = 0;
+        while (i < combined.length && echoBuf.length > 0 && combined[i] === echoBuf[0]) {
+          i++;
+          echoBuf = echoBuf.slice(1);
+        }
+        if (i > 0) combined = combined.slice(i);
+        if (echoBuf.length > 0) {
+          if (combined.includes("\x1b")) {
+            // TUI 自绘模式（Claude Code/vim）：回显是整行重绘 escape 序列而非原样字符，
+            // 本地 echo 会被重绘覆盖（不双显）。清空并取消暂停计时——否则 2s 超时会误判
+            // "无回显"暂停 local echo，之后每击一键都等 PTY 回显（打字卡）。
+            echoBuf = "";
+            if (echoTimer !== null) {
+              clearTimeout(echoTimer);
+              echoTimer = null;
+            }
+          } else {
+            armEchoCheck();
+          }
+        } else if (echoTimer !== null) {
+          clearTimeout(echoTimer);
+          echoTimer = null;
+        }
+      }
+
       terminal.write(combined);
     };
 
@@ -249,12 +443,59 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     });
     resizeObserver.observe(containerRef.current);
 
-    // Initial resize sync
+    // 触摸滚动（手机 web）：xterm 的触摸落点在 canvas 绘制层，可滚动的 .xterm-viewport
+    // 收不到触摸（桌面靠滚轮事件由 xterm 转发）。这里手动把 touchmove 位移换算成
+    // viewport.scrollTop；全屏 TUI（vim/htop，alt buffer）没有 scrollback 可滚，
+    // 把滑动转成方向键发给程序。
+    // ⚠️ 不能用 CSS z-index 把 viewport 提到 canvas 之上 —— xterm 会把主题背景色画在
+    // viewport 上，提上去整个终端被遮成黑屏（踩过坑）。
+    let touchLastY: number | null = null;
+    const getViewportEl = () => containerRef.current?.querySelector<HTMLElement>(".xterm-viewport") ?? null;
+    const handleTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 1) touchLastY = e.touches[0].clientY;
+    };
+    const handleTouchMove = (e: TouchEvent) => {
+      if (touchLastY === null || e.touches.length !== 1) return;
+      const y = e.touches[0].clientY;
+      const dy = y - touchLastY;
+      touchLastY = y;
+      if (dy === 0) return;
+      if (terminal.buffer.active.type === "alternate") {
+        // 全屏 TUI：无 scrollback 可滚，滑动转方向键发给程序
+        const lines = Math.trunc(-dy / 17);
+        if (lines === 0) return;
+        e.preventDefault();
+        const seq = lines > 0 ? "\x1b[B".repeat(Math.min(lines, 10)) : "\x1b[A".repeat(Math.min(-lines, 10));
+        terminalWrite(sessionId, seq).catch(() => {});
+        return;
+      }
+      // 主 buffer：手指上滑 dy<0 → 看更新的输出 → scrollTop 增加；下滑 dy>0 → 回看历史
+      e.preventDefault(); // 阻止页面级手势干扰，滚动完全由这里控制
+      const vp = getViewportEl();
+      if (vp) vp.scrollTop -= dy;
+    };
+    const handleTouchEnd = () => {
+      touchLastY = null;
+    };
+    containerRef.current.addEventListener("touchstart", handleTouchStart, { passive: true });
+    containerRef.current.addEventListener("touchmove", handleTouchMove, { passive: false });
+    containerRef.current.addEventListener("touchend", handleTouchEnd, { passive: true });
+
+    // 挂载后延迟补 fit：cellWidth/字体在首次渲染后才就绪，首次 safeFit 可能算出错误 cols，
+    // 延迟补几次确保 fit 在就绪后执行（F12 打开能恢复也说明"容器尺寸不变化就不重算"）。
+    const raf1 = requestAnimationFrame(() => safeFit(true));
+    const t1 = window.setTimeout(() => safeFit(true), 250);
+    const t2 = window.setTimeout(() => safeFit(true), 800);
+
+    // Initial resize sync（仅当容器可见且算出合理尺寸；极端值说明时机不对，跳过由重试处理）
     const dims = fitAddon.proposeDimensions();
-    if (dims) {
-      terminalResize(sessionId, dims.cols, dims.rows).catch((err) => {
-        logError("Initial PTY resize failed in XTermTerminal", { sessionId, dims, err });
-      });
+    if (dims && dims.cols >= 10 && dims.rows >= 2) {
+      const cw = containerRef.current?.offsetWidth ?? 0;
+      if (!(cw > 200 && dims.cols < Math.floor(cw / 18))) {
+        terminalResize(sessionId, dims.cols, dims.rows).catch((err) => {
+          logError("Initial PTY resize failed in XTermTerminal", { sessionId, dims, err });
+        });
+      }
     }
 
     return () => {
@@ -262,17 +503,25 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
       disposed = true;
       textarea?.removeEventListener("compositionstart", onCompositionStart);
       textarea?.removeEventListener("compositionend", onCompositionEnd);
+      containerRef.current?.removeEventListener("touchstart", handleTouchStart);
+      containerRef.current?.removeEventListener("touchmove", handleTouchMove);
+      containerRef.current?.removeEventListener("touchend", handleTouchEnd);
+      if (echoTimer !== null) clearTimeout(echoTimer);
       resizeObserver.disconnect();
       if (fitRafRef.current !== null) {
         cancelAnimationFrame(fitRafRef.current);
         fitRafRef.current = null;
       }
+      if (raf1 !== null) cancelAnimationFrame(raf1);
+      if (t1 !== null) clearTimeout(t1);
+      if (t2 !== null) clearTimeout(t2);
       if (outputRafRef.current !== null) {
         cancelAnimationFrame(outputRafRef.current);
         outputRafRef.current = null;
       }
       outputQueueRef.current.length = 0;
       unlisten?.();
+      renderDisposable.dispose();
       terminal.dispose();
       terminalRef.current = null;
       fitAddonRef.current = null;

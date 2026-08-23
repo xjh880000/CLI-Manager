@@ -49,7 +49,9 @@ export const useSessionStore = create<SessionStore>(() => ({
     const persisted = sessions.filter((s) => !s.discovered);
     const s = await getStore();
     await s.set("sessions", persisted);
-    useSessionStore.setState({ sessions: persisted });
+    // 注意：不要用过滤后的列表覆盖 store.sessions —— 调用方（createSession/
+    // closeSession/restoreSessions）已 set 完整列表（含 discovered 跨端会话）。
+    // 若在这里覆盖，会把跨端注入的临时会话从当前 UI 误删，直到下次全量同步才回来。
   },
 
   saveSplits: async (splits) => {
