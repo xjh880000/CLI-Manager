@@ -267,6 +267,11 @@ async fn pty_ws(
 }
 
 async fn handle_pty_ws(mut socket: axum::extract::ws::WebSocket, session_id: String, state: WebState) {
+    // 回放缓冲：先抓历史快照，再订阅实时流 —— 顺序不能反！
+    // 若先订阅后快照，两步之间到达的输出会「既进快照又进实时队列」，重连时该段
+    // 被写两遍 → 终端内容叠影错乱（实测踩坑）。先快照后订阅：快照只含过去、
+    // 实时流只含未来；代价是两步间几毫秒的输出可能缺失，TUI 频繁全屏重绘会自愈。
+    let history = state.pty.get_history(&session_id);
     // 订阅输出流；会话不存在直接断开。输出块为 base64 编码（与桌面事件一致）。
     let mut rx = match state.pty.subscribe_output(&session_id) {
         Some(rx) => rx,
@@ -278,11 +283,7 @@ async fn handle_pty_ws(mut socket: axum::extract::ws::WebSocket, session_id: Str
         }
     };
     info!("web ws connected: session_id={}", session_id);
-    // 回放缓冲：先把该会话此前的全部输出整段发给客户端（base64，与实时流同格式），
-    // 再进入实时转发循环 —— 刷新页面/断线重连不再"空白卡半中央"等新输出。
-    // 订阅（subscribe_output）发生在上面、快照在此之前之后的新输出已在 channel 排队，
-    // 因此回放与实时流无缝衔接、无重叠无丢失。
-    if let Some(history) = state.pty.get_history(&session_id) {
+    if let Some(history) = history {
         if !history.is_empty() {
             let encoded = STANDARD.encode(&history);
             let msg = serde_json::json!({ "type": "output", "data": encoded }).to_string();
