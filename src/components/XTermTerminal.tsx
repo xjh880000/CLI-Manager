@@ -454,6 +454,18 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     const getViewportEl = () => containerRef.current?.querySelector<HTMLElement>(".xterm-viewport") ?? null;
     const handleTouchStart = (e: TouchEvent) => {
       if (e.touches.length === 1) touchLastY = e.touches[0].clientY;
+      // [触摸诊断] 定位手指滚动失效断点：事件是否到达容器 / 命中了哪层元素 /
+      // 滚动容器是否存在及可滚高度 / 当前 buffer 类型
+      const t = e.target as HTMLElement | null;
+      const vp0 = getViewportEl();
+      logWarn("[touch] start", {
+        target: (t?.className ?? "").toString().slice(0, 50),
+        bufType: terminal.buffer.active.type,
+        vpFound: !!vp0,
+        vpClientH: vp0?.clientHeight ?? -1,
+        vpScrollH: vp0?.scrollHeight ?? -1,
+        cw: containerRef.current?.offsetWidth ?? 0,
+      });
     };
     const handleTouchMove = (e: TouchEvent) => {
       if (touchLastY === null || e.touches.length !== 1) return;
@@ -466,6 +478,7 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
         const lines = Math.trunc(-dy / 17);
         if (lines === 0) return;
         e.preventDefault();
+        logWarn("[touch] alt-buffer → arrow keys", { dy, lines });
         const seq = lines > 0 ? "\x1b[B".repeat(Math.min(lines, 10)) : "\x1b[A".repeat(Math.min(-lines, 10));
         terminalWrite(sessionId, seq).catch(() => {});
         return;
@@ -473,7 +486,13 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
       // 主 buffer：手指上滑 dy<0 → 看更新的输出 → scrollTop 增加；下滑 dy>0 → 回看历史
       e.preventDefault(); // 阻止页面级手势干扰，滚动完全由这里控制
       const vp = getViewportEl();
-      if (vp) vp.scrollTop -= dy;
+      if (!vp) {
+        logWarn("[touch] move but no viewport el", { dy });
+        return;
+      }
+      const before = vp.scrollTop;
+      vp.scrollTop -= dy;
+      logWarn("[touch] scroll", { dy, before, after: vp.scrollTop, applied: before !== vp.scrollTop });
     };
     const handleTouchEnd = () => {
       touchLastY = null;

@@ -86,8 +86,14 @@ function buildFileTree(files: GitFileChange[]): FileTreeNode[] {
 }
 
 export const useGitStore = create<GitStore>((set) => ({
-  // 窄屏（手机）默认收起 Git 面板，避免覆盖式浮层挤掉终端；桌面保持默认展开
-  isOpen: typeof window !== "undefined" ? window.innerWidth > 768 : true,
+  // Git 面板显隐：localStorage 记忆优先（规则 17.5 UI 状态持久化）；
+  // 首次无记忆按视口初始化——窄屏（手机）默认收起避免覆盖式浮层挤掉终端，桌面默认展开
+  isOpen: (() => {
+    if (typeof window === "undefined") return true;
+    const saved = localStorage.getItem("cli-manager:git-panel-open");
+    if (saved !== null) return saved === "1";
+    return window.innerWidth > 768;
+  })(),
   width: 320,
   branch: null,
   files: [],
@@ -103,7 +109,16 @@ export const useGitStore = create<GitStore>((set) => ({
 
   openPanel: () => set({ isOpen: true }),
   closePanel: () => set({ isOpen: false, selectedFile: null, diff: null }),
-  togglePanel: () => set((s) => ({ isOpen: !s.isOpen })),
+  togglePanel: () =>
+    set((s) => {
+      const next = !s.isOpen;
+      try {
+        localStorage.setItem("cli-manager:git-panel-open", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return { isOpen: next };
+    }),
   setWidth: (width) => set({ width: Math.max(240, Math.min(1400, width)) }),
 
   loadStatus: async (projectPath: string, silent?: boolean) => {
