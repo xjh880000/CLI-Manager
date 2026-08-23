@@ -111,8 +111,10 @@ export function SidebarFooter({
                 className="context-menu fixed z-[100]"
                 style={{
                   left: dropdownPosition.x,
-                  top: dropdownPosition.y,
-                  transform: "translateY(-100%)",
+                  // bottom 锚定（视口底→按钮顶的距离）：不用 transform 定位，
+                  // 否则 .context-menu 的 slide-down 入场动画会临时接管 transform、
+                  // 压掉 translateY(-100%)，动画结束后菜单才跳到正确位置（先下后上闪跳）
+                  bottom: window.innerHeight - dropdownPosition.y,
                   minWidth: 160,
                 }}
                 role="menu"
@@ -214,8 +216,8 @@ export function SidebarFooter({
               className="context-menu fixed z-[100]"
               style={{
                 left: dropdownPosition.x,
-                top: dropdownPosition.y,
-                transform: "translateY(-100%)",
+                // bottom 锚定：同上，避免 slide-down 动画压制 transform 造成位置闪跳
+                bottom: window.innerHeight - dropdownPosition.y,
                 minWidth: 180,
               }}
               role="menu"
