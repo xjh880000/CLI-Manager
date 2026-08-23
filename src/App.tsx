@@ -43,6 +43,16 @@ function App() {
   const gitPanelSide = useSettingsStore((s) => s.gitPanelSide);
   const viewMode = useSettingsStore((s) => s.viewMode);
   const [statsOpen, setStatsOpen] = useState(false);
+  // Git 面板显隐：此前无条件常驻（手机端成为覆盖浮层且无重新打开入口）。
+  // 现在带开关 + localStorage 记忆；首次无记忆时按视口宽初始化（桌面开、手机关）。
+  const [gitPanelOpen, setGitPanelOpen] = useState(() => {
+    const saved = localStorage.getItem("cli-manager:git-panel-open");
+    if (saved !== null) return saved === "1";
+    return typeof window !== "undefined" && window.innerWidth > 768;
+  });
+  useEffect(() => {
+    localStorage.setItem("cli-manager:git-panel-open", gitPanelOpen ? "1" : "0");
+  }, [gitPanelOpen]);
   const restoreWindowWidthRef = useRef<number | null>(null);
 
   // 底部集成终端面板
@@ -273,9 +283,12 @@ function App() {
           <Sidebar onOpenStats={handleOpenStats} />
           <main id="main-content" className="ui-main-shell flex min-w-0 flex-1 flex-col" tabIndex={-1}>
             <div className="flex min-h-0 flex-1" data-panel="main-terminal">
-              {gitPanelSide === "left" && <GitPanel />}
-              <TerminalTabs />
-              {gitPanelSide === "right" && <GitPanel />}
+              {gitPanelOpen && gitPanelSide === "left" && <GitPanel />}
+              <TerminalTabs
+                gitPanelOpen={gitPanelOpen}
+                onToggleGitPanel={() => setGitPanelOpen((v) => !v)}
+              />
+              {gitPanelOpen && gitPanelSide === "right" && <GitPanel />}
             </div>
 
             {/* 底部面板切换按钮 */}

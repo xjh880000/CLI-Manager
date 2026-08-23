@@ -12,6 +12,7 @@ export {
   Eye,
   EyeOff,
   Folder,
+  GitBranch,
   FolderPlus,
   ListCollapse,
   Monitor,

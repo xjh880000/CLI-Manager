@@ -11,7 +11,7 @@ import { CommandTemplatePanel } from "./CommandTemplatePanel";
 import { CommandHistoryPanel } from "./CommandHistoryPanel";
 import { HistoryWorkspace } from "./HistoryWorkspace";
 import { openWindowsTerminal } from "../lib/externalTerminal";
-import { Terminal, Plus, Search } from "./icons";
+import { Terminal, Plus, Search, GitBranch } from "./icons";
 import { EmptyState } from "./ui/EmptyState";
 import { useHistoryStore } from "../stores/historyStore";
 import { Portal } from "./ui/Portal";
@@ -77,7 +77,7 @@ function SortableTab({ id, title, isActive, status, onActivate, onClose, onConte
   );
 }
 
-export function TerminalTabs() {
+export function TerminalTabs({ gitPanelOpen, onToggleGitPanel }: { gitPanelOpen?: boolean; onToggleGitPanel?: () => void }) {
   const { sessions, activeSessionId, sessionStatuses, splits, loaded, setActive, closeSession, createSession, reorderSessions, splitTerminal, unsplitTerminal } = useTerminalStore();
   const projects = useProjectStore((s) => s.projects);
   const externalTerminalMode = useSettingsStore((s) => s.externalTerminalMode);
@@ -214,6 +214,20 @@ export function TerminalTabs() {
           </button>
           <CommandTemplatePanel />
           <CommandHistoryPanel compact />
+          {/* Git 面板开关：手机端 Git 面板是覆盖式浮层且无常驻入口（此前无法重新打开），
+              桌面端也顺带获得显隐控制。未接 props 时（理论不发生）按钮隐藏。 */}
+          {onToggleGitPanel && (
+            <button
+              onClick={onToggleGitPanel}
+              className={`ui-flat-action ui-toolbar-button ${gitPanelOpen ? "ui-primary-action" : "ui-history-primary"}`}
+              title={gitPanelOpen ? "关闭 Git 面板" : "打开 Git 面板"}
+              aria-label={gitPanelOpen ? "关闭 Git 面板" : "打开 Git 面板"}
+              aria-pressed={gitPanelOpen}
+            >
+              <GitBranch size={13} strokeWidth={1.8} />
+              <span>Git</span>
+            </button>
+          )}
           <button
             onClick={() => { void toggleHistory(); }}
             className={`ui-flat-action ui-toolbar-button ${historyOpen ? "ui-primary-action" : "ui-history-primary"}`}
