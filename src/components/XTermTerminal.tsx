@@ -486,6 +486,21 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     const raf1 = requestAnimationFrame(() => safeFit(true));
     const t1 = window.setTimeout(() => safeFit(true), 250);
     const t2 = window.setTimeout(() => safeFit(true), 800);
+    // 确定性尺寸兜底：不依赖 onResize 事件链（事件可能因门控/时序静默丢失，实测出现过
+    // PTY 停留在出生窄尺寸、Claude Code 永远按窄宽度渲染的情况）。挂载 1.2s 后主动
+    // 读一次 fit 结果并强制推送 PTY——幂等操作，尺寸相同后端 clamp 后无副作用。
+    const t3 = window.setTimeout(() => {
+      if (disposed) return;
+      try {
+        const d = fitAddon.proposeDimensions();
+        const cw = containerRef.current?.offsetWidth ?? 0;
+        if (d && d.cols >= 10 && d.rows >= 2 && !(cw > 200 && d.cols < Math.floor(cw / 12))) {
+          terminalResize(sessionId, d.cols, d.rows).catch(() => {});
+        }
+      } catch {
+        /* ignore */
+      }
+    }, 1200);
 
     // Initial resize sync（仅当容器可见且算出合理尺寸；极端值说明时机不对，跳过由重试处理）
     const dims = fitAddon.proposeDimensions();
@@ -515,6 +530,7 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
       if (raf1 !== null) cancelAnimationFrame(raf1);
       if (t1 !== null) clearTimeout(t1);
       if (t2 !== null) clearTimeout(t2);
+      if (t3 !== null) clearTimeout(t3);
       if (outputRafRef.current !== null) {
         cancelAnimationFrame(outputRafRef.current);
         outputRafRef.current = null;
