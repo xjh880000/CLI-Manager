@@ -495,7 +495,11 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
         const d = fitAddon.proposeDimensions();
         const cw = containerRef.current?.offsetWidth ?? 0;
         if (d && d.cols >= 10 && d.rows >= 2 && !(cw > 200 && d.cols < Math.floor(cw / 12))) {
-          terminalResize(sessionId, d.cols, d.rows).catch(() => {});
+          terminalResize(sessionId, d.cols, d.rows)
+            .then(() => logWarn("[term] force-resize pushed", { sessionId, cols: d.cols, rows: d.rows }))
+            .catch((err) => logWarn("[term] force-resize failed", { sessionId, err: String(err) }));
+        } else {
+          logWarn("[term] force-resize skipped (implausible dims)", { sessionId, dims: d, cw });
         }
       } catch {
         /* ignore */
