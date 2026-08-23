@@ -1,5 +1,5 @@
 import { Input } from "@/components/ui/input";
-import { Search } from "../icons";
+import { Search, X } from "../icons";
 
 interface SettingsTopBarProps {
   title: string;
@@ -43,9 +43,11 @@ export function SettingsTopBar({
           </div>
           <button
             onClick={onClose}
-            className="ui-interactive shrink-0 rounded-xl border border-border bg-surface-container-high px-2.5 py-1.5 text-xs font-medium text-on-surface-variant"
+            className="ui-interactive flex shrink-0 items-center gap-1 rounded-xl border border-border bg-surface-container-high px-3 py-1.5 text-xs font-semibold text-on-surface transition-colors hover:border-danger hover:text-danger"
             aria-label="关闭设置窗口"
+            title="关闭 (Esc)"
           >
+            <X size={14} strokeWidth={2.2} />
             关闭
           </button>
         </div>

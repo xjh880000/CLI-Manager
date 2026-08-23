@@ -225,7 +225,14 @@
     padding: 5px 10px !important;
     font-size: 12px;
   }
+  /* 关键：上下结构后 section 是纵向 flex 子项，默认 min-height:auto 会被内容撑高，
+     导致 .settings-content 的 overflow-y-auto 永不触发 → 页面无法滚动、底部被裁掉。
+     必须允许 section 收缩到剩余空间，让内部内容区接管滚动。 */
+  .settings-root > section {
+    min-height: 0;
+  }
   .settings-content {
     padding: 12px 14px !important;
+    -webkit-overflow-scrolling: touch;
   }
 }
