@@ -1,6 +1,15 @@
 # Changelog
 ## [Unreleased]
 
+### 修复：手机版设置中心 UI 挤压变形 —— 单栏化 + 响应式网格
+
+- **现象**：手机打开设置页很丑——左侧 220px 竖导航 + 右侧内容双栏硬塞进 417px 屏，内容区被挤成不到 200px 窄条
+- **修复**：
+  - 设置中心窄屏(≤768px)单栏化：左侧竖导航变**顶部横向滚动 tab 条**，内容区全宽
+  - GeneralSettingsPage 三处写死列数（`grid-cols-3`/`grid-cols-2`）改响应式断点列数（手机 1 列、宽屏恢复多列）
+  - mobile.css 断点统一为 768px（与项目现有移动端适配一致）
+- 涉及：`SettingsLayout.tsx`、`SettingsNav.tsx`、`GeneralSettingsPage.tsx`、`mobile.css`
+
 ### 修复：web 端刷新/重连后终端空白"卡半中央"—— 新增输出回放缓冲（ttyd 同款方案）
 
 - **现象**：手机 web 每次刷新页面，终端一片空白像加载到一半；新建终端也长时间只见空框不见提示符

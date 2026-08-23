@@ -184,7 +184,7 @@ export function GeneralSettingsPage() {
 
           <div className="mt-3">
             <label className="mb-1 block text-xs text-on-surface-variant">应用主题</label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-1 gap-2 min-[500px]:grid-cols-3">
               {THEME_OPTIONS.map((opt) => {
                 const active = theme === opt.value;
                 return (
@@ -297,7 +297,7 @@ export function GeneralSettingsPage() {
 
             <div>
               <label className="mb-1 block text-xs text-on-surface-variant">侧栏密度</label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
                 {SIDEBAR_DENSITY_OPTIONS.map((opt) => {
                   const active = sidebarDensity === opt.value;
                   return (
@@ -318,7 +318,7 @@ export function GeneralSettingsPage() {
 
             <div>
               <label className="mb-1 block text-xs text-on-surface-variant">项目启动方式</label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 gap-2 min-[400px]:grid-cols-2">
                 {TERMINAL_MODE_OPTIONS.map((opt) => {
                   const active = externalTerminalMode === opt.value;
                   return (

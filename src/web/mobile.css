@@ -189,3 +189,43 @@
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* ===== 设置中心手机单栏化 ===== */
+/* 窄屏上 220px 左导航 + 内容双栏会把内容区挤成不到 200px 的窄条（截图反馈"丑"）。
+   手机端改为上下结构：左侧竖导航变顶部横向滚动 tab 条，内容区全宽。 */
+@media (max-width: 768px) {
+  .settings-root {
+    flex-direction: column !important;
+  }
+  .settings-nav {
+    width: auto !important;
+    flex-direction: row !important;
+    align-items: center;
+    gap: 8px;
+    border-right: none !important;
+    border-bottom: 1px solid var(--border, #2a2b3a);
+    padding: 6px 10px !important;
+    overflow-x: auto;
+    flex-shrink: 0;
+    scrollbar-width: none;
+  }
+  .settings-nav::-webkit-scrollbar { display: none; }
+  .settings-nav > span {
+    padding: 0 4px 0 2px !important;
+    white-space: nowrap;
+    font-size: 11px;
+  }
+  .settings-nav-list {
+    display: flex !important;
+    flex-direction: row !important;
+    gap: 4px;
+  }
+  .settings-nav-list button {
+    white-space: nowrap;
+    padding: 5px 10px !important;
+    font-size: 12px;
+  }
+  .settings-content {
+    padding: 12px 14px !important;
+  }
+}
