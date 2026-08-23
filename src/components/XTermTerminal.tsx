@@ -328,8 +328,9 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
         logWarn("Ignoring PTY resize before cellWidth ready", { sessionId, cols, rows });
         return;
       }
-      // 过滤极端尺寸：FitAddon 在不可见容器上会算出 cols=2，写入 PTY 会破坏终端排版
-      if (cols < 10 || rows < 2) {
+      // 过滤极端尺寸：FitAddon 在不可见容器上会算出 10x5 级垃圾值，写入 PTY 会破坏终端排版
+      // （实测踩坑：cols<10 拦不住正好等于 10x5 的不可见容器结果，收紧到 20x4）
+      if (cols < 20 || rows < 4) {
         logWarn("Ignoring tiny PTY resize", { sessionId, cols, rows });
         return;
       }
@@ -492,8 +493,16 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     const t3 = window.setTimeout(() => {
       if (disposed) return;
       try {
-        const d = fitAddon.proposeDimensions();
+        // ⚠️ 容器不可见（display:none 的后台 tab）时宽高为 0，fit 会算出 10x5 级别的
+        // 垃圾值——绝不能推送，否则把 PTY 的正常尺寸改坏（实测踩坑：所有后台会话
+        // 被 1.2s 兜底推成 10x5，表现为"历史会话全是窄条渲染"）。只同步可见容器。
         const cw = containerRef.current?.offsetWidth ?? 0;
+        const ch = containerRef.current?.offsetHeight ?? 0;
+        if (cw < 200 || ch < 80) {
+          logWarn("[term] force-resize skipped (container not visible)", { sessionId, cw, ch });
+          return;
+        }
+        const d = fitAddon.proposeDimensions();
         if (d && d.cols >= 10 && d.rows >= 2 && !(cw > 200 && d.cols < Math.floor(cw / 12))) {
           terminalResize(sessionId, d.cols, d.rows)
             .then(() => logWarn("[term] force-resize pushed", { sessionId, cols: d.cols, rows: d.rows }))
