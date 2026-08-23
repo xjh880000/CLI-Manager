@@ -394,11 +394,12 @@ async fn frontend_handler(uri: Uri, State(state): State<WebState>, headers: Head
     match std::fs::read(&file_path) {
         Ok(bytes) => {
             let mime = mime_for_path(&file_path);
-            // 缓存策略：index.html 不缓存（no-cache，保证前端更新后刷新立即可见）；
-            // 带内容 hash 的 assets 长期 immutable（Vite 文件名含 hash，内容变了文件名自然变化）。
+            // 缓存策略：index.html 完全禁止缓存（no-store）—— 曾出现手机端顽固缓存
+            // 旧 index.html 导致新构建（assets 文件名已变）永远加载不到的情况；
+            // 带 hash 的 assets 长期 immutable（Vite 文件名含 hash，内容变文件名变）。
             let is_index = file_path.file_name().map_or(false, |n| n == "index.html");
             let cache_control: &str = if is_index {
-                "no-cache"
+                "no-store, must-revalidate"
             } else {
                 "public, max-age=31536000, immutable"
             };
