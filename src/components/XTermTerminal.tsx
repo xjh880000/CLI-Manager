@@ -483,16 +483,20 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
         terminalWrite(sessionId, seq).catch(() => {});
         return;
       }
-      // 主 buffer：手指上滑 dy<0 → 看更新的输出 → scrollTop 增加；下滑 dy>0 → 回看历史
-      e.preventDefault(); // 阻止页面级手势干扰，滚动完全由这里控制
-      const vp = getViewportEl();
-      if (!vp) {
-        logWarn("[touch] move but no viewport el", { dy });
-        return;
-      }
-      const before = vp.scrollTop;
-      vp.scrollTop -= dy;
-      logWarn("[touch] scroll", { dy, before, after: vp.scrollTop, applied: before !== vp.scrollTop });
+      // 主 buffer：把手指位移合成为 WheelEvent 交给 xterm 原生滚轮逻辑处理。
+      // ⚠️ 不能直接操作 .xterm-viewport.scrollTop —— 实测（用户 [touch] 日志）
+      // vpScrollH===vpClientH 时 scrollTop 设置被拒(applied:false)，但同一时刻
+      // 鼠标滚轮却能滚动：xterm 滚轮走软件滚动路径不依赖 scroll-area 高度同步。
+      // 合成滚轮与真滚轮 100% 同路径：方向/幅度/边界全由 xterm 处理。
+      e.preventDefault(); // 阻止页面级手势干扰
+      const wheelTarget =
+        (terminal.textarea?.parentElement as HTMLElement | null) ?? containerRef.current;
+      if (!wheelTarget) return;
+      // 手指上滑 dy<0 = 滚轮向下(deltaY>0) = 看更新的输出；下滑反之
+      wheelTarget.dispatchEvent(
+        new WheelEvent("wheel", { deltaY: -dy, bubbles: true, cancelable: true })
+      );
+      logWarn("[touch] synthesized wheel", { dy, wheelDeltaY: -dy });
     };
     const handleTouchEnd = () => {
       touchLastY = null;
