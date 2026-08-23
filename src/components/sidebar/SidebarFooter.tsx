@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from "react";
 import { ThemeToggle } from "../ThemeToggle";
-import { BarChart3, Settings, Terminal, TerminalSquare, ChevronDown, Folder, Code, Monitor } from "../icons";
+import { BarChart3, Settings, Terminal, ListCollapse, ChevronDown, Folder, Code, Monitor } from "../icons";
 import { SyncStatusIndicator } from "./SyncStatusIndicator";
 import { Portal } from "../ui/Portal";
 import type { ExternalTerminalMode } from "../../stores/settingsStore";
@@ -146,7 +146,8 @@ export function SidebarFooter({
             aria-label={externalTerminalMode !== "internal" ? "关闭外部终端" : "开启外部终端"}
             aria-pressed={externalTerminalMode !== "internal"}
           >
-            <Terminal size={14} strokeWidth={1.5} />
+            {/* Monitor（系统窗口）：与下拉里"外部终端"选项图标一致，且不再和精简模式的旧终端图标混淆 */}
+            <Monitor size={14} strokeWidth={1.5} />
           </button>
           <button
             onClick={onToggleCompactMode}
@@ -156,7 +157,8 @@ export function SidebarFooter({
             aria-label={compactModeEnabled ? "关闭精简模式" : "开启精简模式"}
             aria-pressed={compactModeEnabled}
           >
-            <TerminalSquare size={14} strokeWidth={1.5} />
+            {/* ListCollapse（收起列表）：语义=精简/紧凑，替代与外部终端几乎一样的 TerminalSquare */}
+            <ListCollapse size={14} strokeWidth={1.5} />
           </button>
           <SyncStatusIndicator collapsed onOpenSettings={onOpenSettings} />
         </div>

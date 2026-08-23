@@ -13,6 +13,7 @@ export {
   EyeOff,
   Folder,
   FolderPlus,
+  ListCollapse,
   Monitor,
   Pencil,
   Play,
