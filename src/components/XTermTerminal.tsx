@@ -490,16 +490,25 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     // 确定性尺寸兜底：不依赖 onResize 事件链（事件可能因门控/时序静默丢失，实测出现过
     // PTY 停留在出生窄尺寸、Claude Code 永远按窄宽度渲染的情况）。挂载 1.2s 后主动
     // 读一次 fit 结果并强制推送 PTY——幂等操作，尺寸相同后端 clamp 后无副作用。
-    const t3 = window.setTimeout(() => {
+    // 确定性尺寸兜底：不依赖 onResize 事件链（事件可能因门控/时序静默丢失，实测出现过
+    // PTY 停留在出生窄尺寸、Claude Code 永远按窄宽度渲染的情况）。
+    // ⚠️ 容器不可见（display:none 的后台 tab）时宽高为 0，fit 会算出 10x5 级别的
+    // 垃圾值——绝不能推送，否则把 PTY 的正常尺寸改坏（实测踩坑：所有后台会话
+    // 被 1.2s 兜底推成 10x5，表现为"历史会话全是窄条渲染"）。
+    // 后台 tab 不放弃：每秒复查一次，最长约 30s，一旦可见立即推送正确尺寸
+    // （切 tab 自愈不能只依赖 ResizeObserver/onRender 事件链，那条链实证会静默失效）。
+    let forceResizeAttempts = 0;
+    const tryForceResize = () => {
       if (disposed) return;
       try {
-        // ⚠️ 容器不可见（display:none 的后台 tab）时宽高为 0，fit 会算出 10x5 级别的
-        // 垃圾值——绝不能推送，否则把 PTY 的正常尺寸改坏（实测踩坑：所有后台会话
-        // 被 1.2s 兜底推成 10x5，表现为"历史会话全是窄条渲染"）。只同步可见容器。
         const cw = containerRef.current?.offsetWidth ?? 0;
         const ch = containerRef.current?.offsetHeight ?? 0;
         if (cw < 200 || ch < 80) {
-          logWarn("[term] force-resize skipped (container not visible)", { sessionId, cw, ch });
+          if (++forceResizeAttempts <= 30) {
+            window.setTimeout(tryForceResize, 1000);
+          } else {
+            logWarn("[term] force-resize gave up (container never visible)", { sessionId });
+          }
           return;
         }
         const d = fitAddon.proposeDimensions();
@@ -513,7 +522,8 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
       } catch {
         /* ignore */
       }
-    }, 1200);
+    };
+    const t3 = window.setTimeout(tryForceResize, 1200);
 
     // Initial resize sync（仅当容器可见且算出合理尺寸；极端值说明时机不对，跳过由重试处理）
     const dims = fitAddon.proposeDimensions();
