@@ -275,6 +275,24 @@ export function ProjectTree({
     const compactItems = flattenTree(tree);
     const collapsedButtonSize = density === "compact" ? "h-7 w-7" : "h-8 w-8";
     const compactTextSize = density === "compact" ? "text-[11px]" : "text-xs";
+    // 折叠图标文字：默认取项目名首字；首字撞车（如多个"工具：xxx"全显示"工"无法区分）
+    // 的项目自动扩成前两字，提高辨识度。两字仍重复则保持两字 + title 悬停提示兜底。
+    const firstCharCount = new Map<string, number>();
+    for (const item of compactItems) {
+      if (item.type !== "project") continue;
+      const node = item.node;
+      if (node.type !== "project") continue;
+      const first = node.project.name.trim().charAt(0) || "P";
+      firstCharCount.set(first, (firstCharCount.get(first) ?? 0) + 1);
+    }
+    const initialOf = (item: (typeof compactItems)[number]): string => {
+      if (item.type !== "project") return "";
+      const node = item.node;
+      if (node.type !== "project") return "";
+      const name = node.project.name.trim() || "P";
+      const first = name.charAt(0) || "P";
+      return (firstCharCount.get(first) ?? 0) > 1 ? name.slice(0, 2) : first;
+    };
     return (
       <div className={`flex-1 overflow-y-auto ${density === "compact" ? "px-0.5 pb-1.5 pt-0.5" : "px-1 pb-2 pt-1"}`}>
         {compactItems.length === 0 && (
@@ -310,7 +328,6 @@ export function ProjectTree({
           const projectNode = item.node.type === "project" ? item.node : null;
           if (!projectNode) return null;
           const project = projectNode.project;
-          const projectInitial = project.name.trim().charAt(0).toUpperCase() || "P";
           const selected =
             actions.selectedId === project.id || actions.selectedProjectIds.has(project.id);
           return (
@@ -323,7 +340,7 @@ export function ProjectTree({
               onClick={() => actions.onOpenProject(project)}
               onContextMenu={(e) => actions.onContextMenuProject(e, project)}
             >
-              {projectInitial}
+              {initialOf(item)}
             </button>
           );
         })}
