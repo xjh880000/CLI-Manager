@@ -1,0 +1,395 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CLI-Manager 终端渲染问题全记录（打字乱跳 / 打字延迟 / 每词一行）</title>
+<meta name="generator" content="make_report.py">
+<style>
+/* ============================================================
+   报告模板 · 硬规范见 SPEC.md
+   ① 平滑滚动一律禁用（scroll-behavior:auto）—— 用户明令：看得见滑动过程会头昏
+   ② 深色 + 琥珀/青绿，禁止蓝紫
+   ③ 单文件、零外部依赖、离线双击可开
+   ============================================================ */
+*,*::before,*::after{box-sizing:border-box}
+:root{
+  --bg:#0d0f12;--bg2:#14171c;--bg3:#1a1e24;--bg4:#11141a;
+  --line:#262b33;--line2:#333a45;
+  --fg:#dce3ea;--fg2:#98a3b0;--fg3:#6b7480;
+  --amber:#e6b34a;--amber2:#f4d089;--teal:#46c1a2;--red:#e2604f;--org:#d98a3c;
+  --mono:ui-monospace,Consolas,"Cascadia Mono","Courier New",monospace;
+  --sans:"Segoe UI","Microsoft YaHei",system-ui,-apple-system,sans-serif;
+  --nav-w:262px;--top-h:92px;
+}
+/* ★ 规范 1：禁止平滑滚动。锚点跳转必须瞬时到位。 */
+html{scroll-behavior:auto}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.68 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--teal);text-decoration:none}
+a:hover{text-decoration:underline}
+b,strong{color:#fff;font-weight:600}
+code{font-family:var(--mono);background:#1b2028;border:1px solid #2b323c;border-radius:2px;padding:0 4px;font-size:11.8px;color:#f0d9a8}
+hr{border:0;border-top:1px solid var(--line);margin:16px 0}
+
+/* ── 侧栏 ── */
+#side{position:fixed;inset:0 auto 0 0;width:var(--nav-w);background:var(--bg2);border-right:1px solid var(--line);display:flex;flex-direction:column;z-index:40}
+#side .brand{padding:12px 14px 9px;border-bottom:1px solid var(--line)}
+#side .brand b{display:block;font-size:13.5px;color:var(--amber);letter-spacing:.2px;line-height:1.4}
+#side .brand span{display:block;font-size:10.6px;color:var(--fg3);margin-top:3px;line-height:1.55}
+#searchwrap{padding:9px 12px;border-bottom:1px solid var(--line);position:relative}
+#q{width:100%;background:var(--bg3);border:1px solid var(--line2);border-radius:3px;color:var(--fg);font:12px var(--sans);padding:5px 26px 5px 8px;outline:none}
+#q:focus{border-color:var(--amber);box-shadow:0 0 0 2px rgba(230,179,74,.14)}
+#q::placeholder{color:var(--fg3)}
+#qclr{position:absolute;right:19px;top:15px;cursor:pointer;color:var(--fg3);font-size:13px;line-height:1;display:none}
+#qclr.on{display:block}
+#qclr:hover{color:var(--red)}
+#nav{flex:1;overflow-y:auto;padding:6px 0 40px}
+#nav::-webkit-scrollbar{width:9px}
+#nav::-webkit-scrollbar-track{background:var(--bg4)}
+#nav::-webkit-scrollbar-thumb{background:#3a424e;border-radius:5px}
+.ng{border-bottom:1px solid #1e232a}
+.ng-h{display:flex;align-items:center;gap:7px;width:100%;background:none;border:0;color:var(--fg2);font:12.2px var(--sans);padding:7px 13px;cursor:pointer;text-align:left}
+.ng-h:hover{background:#1b2027;color:var(--fg)}
+.ng-h .ar{width:9px;flex:0 0 9px;color:var(--fg3);font-size:9px;transition:transform .12s}
+.ng[data-open="1"] .ng-h .ar{transform:rotate(90deg)}
+.ng-h b{font-weight:600;color:var(--fg)}
+.ng[data-open="1"] .ng-h b{color:var(--amber)}
+.ng-h .cnt{margin-left:auto;font-family:var(--mono);font-size:10.2px;color:var(--fg3);border:1px solid var(--line2);border-radius:2px;padding:0 4px}
+.ng-l{display:none;padding-bottom:5px}
+.ng[data-open="1"] .ng-l{display:block}
+.ni{display:block;padding:3.5px 13px 3.5px 26px;color:var(--fg2);font-size:11.9px;border-left:2px solid transparent;line-height:1.5}
+.ni:hover{background:#1b2027;color:var(--fg);text-decoration:none}
+.ni.on{color:var(--amber);border-left-color:var(--amber);background:#1b2027}
+.ni .dt{display:block;font-size:10.2px;color:var(--fg3);font-family:var(--mono)}
+.ni.hide,.ng.hide{display:none}
+#nav .none{padding:14px;color:var(--fg3);font-size:11.6px;text-align:center}
+#side .foot{padding:9px 13px;border-top:1px solid var(--line);font-size:10.3px;color:var(--fg3);line-height:1.65}
+
+/* ── 顶栏：面包屑 + tab ── */
+#top{position:fixed;top:0;left:var(--nav-w);right:0;height:var(--top-h);background:rgba(13,15,18,.97);border-bottom:1px solid var(--line);z-index:35;display:flex;flex-direction:column;backdrop-filter:blur(6px)}
+#crumb{display:flex;align-items:center;gap:6px;padding:7px 22px 0;font-size:11.4px;color:var(--fg3);overflow:hidden;white-space:nowrap}
+#crumb .g{color:var(--amber);cursor:pointer}
+#crumb .g:hover{text-decoration:underline}
+#crumb .sep{color:var(--line2)}
+#crumb .cur{color:var(--fg2);overflow:hidden;text-overflow:ellipsis}
+#tabs{display:flex;gap:2px;padding:0 14px;overflow-x:auto;flex:1;align-items:flex-end}
+#tabs::-webkit-scrollbar{height:6px}
+#tabs::-webkit-scrollbar-thumb{background:#3a424e;border-radius:4px}
+.tb{background:none;border:0;border-bottom:2px solid transparent;color:var(--fg2);font:12.3px var(--sans);padding:8px 12px 7px;cursor:pointer;white-space:nowrap;display:flex;align-items:baseline;gap:6px}
+.tb:hover{color:var(--fg)}
+.tb.on{color:var(--amber);border-bottom-color:var(--amber)}
+.tb .n{font-family:var(--mono);font-size:10px;color:var(--fg3)}
+.tb.on .n{color:var(--amber)}
+
+/* ── 正文 ── */
+#main{margin-left:var(--nav-w);padding:calc(var(--top-h) + 18px) 26px 70px;max-width:1400px}
+.panel{display:none}
+.panel.on{display:block}
+.doc{margin-bottom:26px}
+.doc-h{border:1px solid var(--line);border-left:3px solid var(--teal);background:var(--bg2);border-radius:4px;padding:9px 13px;margin:0 0 16px}
+.doc-h h1{font-size:17px;margin:0 0 3px;letter-spacing:.2px}
+.doc-h .d{color:var(--fg2);font-size:12.2px;line-height:1.6}
+.doc-h .tags{margin-top:5px;display:flex;gap:5px;flex-wrap:wrap}
+.tag{font-family:var(--mono);font-size:10.2px;padding:0 5px;border-radius:2px;border:1px solid var(--line2);color:var(--fg2);background:var(--bg3)}
+.tag.cat{color:var(--amber);border-color:#5b4a24;background:#1d1910}
+
+section{margin:0 0 30px;scroll-margin-top:calc(var(--top-h) + 10px)}
+.sec-h{display:flex;align-items:flex-start;gap:10px;border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:9px}
+.sec-h h2{font-size:16px;margin:0;line-height:1.45;letter-spacing:.2px;flex:1}
+.sec-h h2 .sub{display:block;font-size:11.4px;color:var(--fg3);font-weight:400;margin-top:2px}
+.copy{margin-left:auto;flex:0 0 auto;background:var(--bg3);border:1px solid var(--line2);color:var(--fg2);font:10.8px var(--sans);border-radius:3px;padding:2px 8px;cursor:pointer;white-space:nowrap}
+.copy:hover{color:var(--amber);border-color:#5b4a24}
+.copy.ok{color:var(--teal);border-color:#2c5d50}
+h3{font-size:13.6px;margin:16px 0 6px;color:var(--amber2);line-height:1.5}
+h3::before{content:"▸ ";color:var(--fg3)}
+h4{font-size:12.8px;margin:12px 0 5px;color:var(--fg)}
+p{margin:7px 0}
+ul,ol{margin:7px 0;padding-left:20px}
+li{margin:3px 0}
+li>ul,li>ol{margin:3px 0}
+
+pre{background:#090b0e;border:1px solid var(--line);border-left:2px solid var(--amber);border-radius:3px;padding:9px 11px;margin:8px 0;overflow-x:auto;font:11.9px/1.6 var(--mono);color:#e9eff6;tab-size:2}
+pre::-webkit-scrollbar{height:9px;width:9px}
+pre::-webkit-scrollbar-track{background:#14181d}
+pre::-webkit-scrollbar-thumb{background:#3a424e;border-radius:5px}
+pre code{background:none;border:0;padding:0;color:inherit;font-size:inherit}
+code-fold{margin:8px 0;border:1px solid var(--line);border-radius:3px;background:var(--bg2)}
+code-fold>summary{cursor:pointer;padding:5px 10px;font-size:11.6px;color:var(--fg2);list-style:none;user-select:none}
+code-fold>summary::-webkit-details-marker{display:none}
+code-fold>summary::before{content:"▸ ";color:var(--amber)}
+code-fold[open]>summary::before{content:"▾ "}
+code-fold>summary:hover{color:var(--fg);background:#1b2027}
+code-fold>pre{margin:0;border:0;border-top:1px solid var(--line);border-left:2px solid var(--amber);border-radius:0}
+
+.tw{overflow-x:auto;margin:8px 0;border:1px solid var(--line);border-radius:3px}
+.tw::-webkit-scrollbar{height:9px}
+.tw::-webkit-scrollbar-thumb{background:#3a424e;border-radius:5px}
+table{border-collapse:collapse;width:100%;font-size:12px}
+th{background:#1b2028;color:var(--amber2);text-align:left;padding:5px 9px;border:1px solid var(--line);font-weight:600;white-space:nowrap}
+td{padding:4.5px 9px;border:1px solid var(--line);vertical-align:top}
+tbody tr:nth-child(even){background:#12151a}
+tbody tr:hover{background:#1a1f26}
+td code,th code{white-space:nowrap}
+
+blockquote{margin:9px 0;padding:8px 12px;border-left:3px solid var(--org);background:#17140f;color:#e8dcc6;font-size:12.6px;border-radius:0 3px 3px 0}
+blockquote p{margin:3px 0}
+.callout{border:1px solid var(--line);border-left:3px solid var(--fg3);background:var(--bg2);border-radius:3px;padding:8px 12px;margin:9px 0}
+.callout>.ct{display:block;font-size:11.8px;letter-spacing:.2px;margin-bottom:4px;color:var(--fg2)}
+.callout.note{border-left-color:var(--amber);background:#191710}
+.callout.note>.ct{color:var(--amber)}
+.callout.tip{border-left-color:var(--teal);background:#101a18}
+.callout.tip>.ct{color:var(--teal)}
+.callout.warning{border-left-color:var(--red);background:#1a1214}
+.callout.warning>.ct{color:var(--red)}
+.callout.ok{border-left-color:var(--teal);background:#101a18}
+.callout.ok>.ct{color:var(--teal)}
+.callout p:first-of-type{margin-top:0}
+.callout p:last-child{margin-bottom:0}
+
+.badge{display:inline-block;font-family:var(--mono);font-size:10.3px;padding:0 5px;border-radius:2px;border:1px solid var(--line2);color:var(--fg2);background:var(--bg3);white-space:nowrap}
+.badge.ok{color:var(--teal);border-color:#2c5d50;background:#0f1a18}
+.badge.warn{color:var(--amber);border-color:#5b4a24;background:#1d1910}
+.badge.mute{color:var(--fg3)}
+.legend{border:1px dashed var(--line2);border-radius:4px;padding:8px 12px;margin:0 0 18px;font-size:11.8px;color:var(--fg2);background:var(--bg2)}
+.legend b{color:var(--amber)}
+footer{margin-top:30px;padding-top:12px;border-top:1px solid var(--line);color:var(--fg3);font-size:11px;line-height:1.75}
+@media (max-width:900px){
+  :root{--nav-w:0px;--top-h:84px}
+  #side{position:static;width:auto;border-right:0;border-bottom:1px solid var(--line)}
+  #nav{max-height:260px}
+  #top{left:0;position:static;height:auto}
+  #main{margin-left:0;padding:16px 14px 50px}
+}
+@media print{#side,#top{display:none}#main{margin:0;padding:0}.panel{display:block!important}}
+</style>
+</head>
+<body>
+
+<nav id="side">
+  <div class="brand"><b>CLI-Manager 终端渲染问题全记录（打字乱跳 / 打字延迟 / 每词一行）</b><span>2 个分组 · 19 个小节 · 全部来自本机实测</span></div>
+  <div id="searchwrap">
+    <input id="q" type="search" placeholder="过滤导航…（按 / 聚焦）" autocomplete="off">
+    <span id="qclr" title="清空">✕</span>
+  </div>
+  <div id="nav"><div class="ng" data-group="其他" data-tab="tab-其他" data-open="1"><button class="ng-h"><span class="ar">▶</span><b>其他</b><span class="cnt">9</span></button><div class="ng-l"><a class="ni" href="#s1" data-sid="s1" data-tab="tab-其他" data-title="背景 / 场景" data-kw="背景 / 场景  2026-10-11 claude code「生成时打字乱跳」根因与全屏渲染模式">背景 / 场景<span class="dt">2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</span></a><a class="ni" href="#s2" data-sid="s2" data-tab="tab-其他" data-title="结论（根因已定论）" data-kw="结论（根因已定论）  2026-10-11 claude code「生成时打字乱跳」根因与全屏渲染模式">结论（根因已定论）<span class="dt">2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</span></a><a class="ni" href="#s3" data-sid="s3" data-tab="tab-其他" data-title="解法（官方命令）" data-kw="解法（官方命令）  2026-10-11 claude code「生成时打字乱跳」根因与全屏渲染模式">解法（官方命令）<span class="dt">2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</span></a><a class="ni" href="#s4" data-sid="s4" data-tab="tab-其他" data-title="实测事实（2026-10-11，claude 2.1.296 / Windows / 新机 xjh-new）" data-kw="实测事实（2026-10-11，claude 2.1.296 / windows / 新机 xjh-new）  2026-10-11 claude code「生成时打字乱跳」根因与全屏渲染模式">实测事实（2026-10-11，claude 2.1.296 / Windows / 新机 xjh-new）<span class="dt">2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</span></a><a class="ni" href="#s5" data-sid="s5" data-tab="tab-其他" data-title="claude 2.1.296 daemon / 后台任务架构（本次新发现）" data-kw="claude 2.1.296 daemon / 后台任务架构（本次新发现）  2026-10-11 claude code「生成时打字乱跳」根因与全屏渲染模式">claude 2.1.296 daemon / 后台任务架构（本次新发现）<span class="dt">2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</span></a><a class="ni" href="#s6" data-sid="s6" data-tab="tab-其他" data-title="诊断手法（判一个 claude 会话是全屏还是行内）" data-kw="诊断手法（判一个 claude 会话是全屏还是行内）  2026-10-11 claude code「生成时打字乱跳」根因与全屏渲染模式">诊断手法（判一个 claude 会话是全屏还是行内）<span class="dt">2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</span></a><a class="ni" href="#s7" data-sid="s7" data-tab="tab-其他" data-title="🔴 教训：在用户机器上测试 `/tui` 会污染用户偏好" data-kw="🔴 教训：在用户机器上测试 `/tui` 会污染用户偏好  2026-10-11 claude code「生成时打字乱跳」根因与全屏渲染模式">🔴 教训：在用户机器上测试 `/tui` 会污染用户偏好<span class="dt">2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</span></a><a class="ni" href="#s8" data-sid="s8" data-tab="tab-其他" data-title="反例 / 不要这样" data-kw="反例 / 不要这样  2026-10-11 claude code「生成时打字乱跳」根因与全屏渲染模式">反例 / 不要这样<span class="dt">2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</span></a><a class="ni" href="#s9" data-sid="s9" data-tab="tab-其他" data-title="适用范围" data-kw="适用范围  2026-10-11 claude code「生成时打字乱跳」根因与全屏渲染模式">适用范围<span class="dt">2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</span></a></div></div><div class="ng" data-group="CLI-Manager" data-tab="tab-CLI-Manager" data-open="1"><button class="ng-h"><span class="ar">▶</span><b>CLI-Manager</b><span class="cnt">10</span></button><div class="ng-l"><a class="ni" href="#s10" data-sid="s10" data-tab="tab-CLI-Manager" data-title="背景" data-kw="背景  web 远程打字延迟根治：local echo 乐观回显（2026-08-23）">背景<span class="dt">web 远程打字延迟根治：local echo 乐观回显（2026-08-23）</span></a><a class="ni" href="#s11" data-sid="s11" data-tab="tab-CLI-Manager" data-title="方案：WebTerminal 三重机制（src/web/WebApp.tsx 的 WebTerminal）" data-kw="方案：webterminal 三重机制（src/web/webapp.tsx 的 webterminal）  web 远程打字延迟根治：local echo 乐观回显（2026-08-23）">方案：WebTerminal 三重机制（src/web/WebApp.tsx 的 WebTerminal）<span class="dt">web 远程打字延迟根治：local echo 乐观回显（2026-08-23）</span></a><a class="ni" href="#s12" data-sid="s12" data-tab="tab-CLI-Manager" data-title="关键细节" data-kw="关键细节  web 远程打字延迟根治：local echo 乐观回显（2026-08-23）">关键细节<span class="dt">web 远程打字延迟根治：local echo 乐观回显（2026-08-23）</span></a><a class="ni" href="#s13" data-sid="s13" data-tab="tab-CLI-Manager" data-title="物理局限" data-kw="物理局限  web 远程打字延迟根治：local echo 乐观回显（2026-08-23）">物理局限<span class="dt">web 远程打字延迟根治：local echo 乐观回显（2026-08-23）</span></a><a class="ni" href="#s14" data-sid="s14" data-tab="tab-CLI-Manager" data-title="相关" data-kw="相关  web 远程打字延迟根治：local echo 乐观回显（2026-08-23）">相关<span class="dt">web 远程打字延迟根治：local echo 乐观回显（2026-08-23）</span></a><a class="ni" href="#s15" data-sid="s15" data-tab="tab-CLI-Manager" data-title="前言" data-kw="前言  cli-manager 终端&quot;每词一行&quot;修复经验（2026-08-23）">前言<span class="dt">CLI-Manager 终端&quot;每词一行&quot;修复经验（2026-08-23）</span></a><a class="ni" href="#s16" data-sid="s16" data-tab="tab-CLI-Manager" data-title="1. 双端同一功能可能有两套独立实现，必须一起查一起改" data-kw="1. 双端同一功能可能有两套独立实现，必须一起查一起改  cli-manager 终端&quot;每词一行&quot;修复经验（2026-08-23）">1. 双端同一功能可能有两套独立实现，必须一起查一起改<span class="dt">CLI-Manager 终端&quot;每词一行&quot;修复经验（2026-08-23）</span></a><a class="ni" href="#s17" data-sid="s17" data-tab="tab-CLI-Manager" data-title="2. &quot;打开 F12 / 改窗口大小就恢复正常&quot; = 布局时序 bug 信号" data-kw="2. &quot;打开 f12 / 改窗口大小就恢复正常&quot; = 布局时序 bug 信号  cli-manager 终端&quot;每词一行&quot;修复经验（2026-08-23）">2. &quot;打开 F12 / 改窗口大小就恢复正常&quot; = 布局时序 bug 信号<span class="dt">CLI-Manager 终端&quot;每词一行&quot;修复经验（2026-08-23）</span></a><a class="ni" href="#s18" data-sid="s18" data-tab="tab-CLI-Manager" data-title="3. xterm fit 的隐藏坑：cellWidth 未就绪算出&quot;中间错误列数&quot;" data-kw="3. xterm fit 的隐藏坑：cellwidth 未就绪算出&quot;中间错误列数&quot;  cli-manager 终端&quot;每词一行&quot;修复经验（2026-08-23）">3. xterm fit 的隐藏坑：cellWidth 未就绪算出&quot;中间错误列数&quot;<span class="dt">CLI-Manager 终端&quot;每词一行&quot;修复经验（2026-08-23）</span></a><a class="ni" href="#s19" data-sid="s19" data-tab="tab-CLI-Manager" data-title="教训：报 bug 别扩大改动范围" data-kw="教训：报 bug 别扩大改动范围  cli-manager 终端&quot;每词一行&quot;修复经验（2026-08-23）">教训：报 bug 别扩大改动范围<span class="dt">CLI-Manager 终端&quot;每词一行&quot;修复经验（2026-08-23）</span></a></div></div><div class="none" style="display:none">没有匹配的条目</div></div>
+  <div class="foot">由 make_report.py 生成 · 2026-10-11 04:27:21<br>3 个文档 / 19 个小节 / 2 个分组</div>
+</nav>
+
+<header id="top">
+  <div id="crumb"></div>
+  <div id="tabs"><button class="tb" data-tab="tab-其他">其他<span class="n">1</span></button><button class="tb" data-tab="tab-CLI-Manager">CLI-Manager<span class="n">2</span></button></div>
+</header>
+
+<main id="main">
+<div class="legend"><b>怎么读这份报告：</b>左侧导航按<b>分组</b>折叠，顶部 tab 切换大主题；按 <code>/</code> 聚焦搜索框；点标题<b>瞬时跳转</b>（本报告禁用了平滑滚动）。每节右上角「复制 MD」可拿走该节 Markdown。<b>数字可信度</b>：<span class="badge ok">已实测</span>＝本机跑出来、可当场复核；<span class="badge warn">推断</span>＝根据现象推出来的；<span class="badge mute">未验证</span>＝尚未验证。全文<span class="badge ok">已实测</span>级数字都能在原始数据里查回去。</div>
+<div class="panel" data-tab="tab-其他"><div class="doc"><div class="doc-h"><h1>2026-10-11 Claude Code「生成时打字乱跳」根因与全屏渲染模式</h1><div class="d">Claude Code 生成内容时打字输入框乱跳/左右跳怎么办——根因是行内渲染模式，官方解药=全屏渲染模式（/tui fullscreen、CLAUDE_CODE_NO_FLICKER、fullscreen renderer）；含 claude 2.1.296 daemon 后台任务机制（parkedJob、--fork-session、spare/slash worker）、备用屏 ESC[?1049h 判定全屏/行内的诊断手法、抓 pty 输出做指纹、以及「测试 /tui 命令会污染用户 settings.json」的教训。用户问"打字的时候乱跳""输入框乱跳""输入框跳舞""全屏模式""tui 怎么切"时读这篇。</div><div class="tags"><span class="tag cat">其他</span><span class="tag">type: pattern</span><span class="tag">claude-code-typing-jump-fullscreen</span><span class="tag">2026-10-11_ClaudeCode打字乱跳与全屏渲染模式.md</span></div></div><section id="s1"><div class="sec-h"><h2>背景 / 场景</h2><button class="copy" data-sid="s1" title="复制本节 Markdown">复制 MD</button></div><p><strong>触发场景</strong>：用户说"AI 生成内容的时候打字，输入框区域乱跳（左右或位置跳），AI 不生成时打字正常"。在 CLI-Manager（或任何终端壳）里跑 claude 都可能报这个。</p></section><section id="s2"><div class="sec-h"><h2>结论（根因已定论）</h2><button class="copy" data-sid="s2" title="复制本节 Markdown">复制 MD</button></div><p><strong>这是 Claude Code 自身的「行内渲染模式」问题，不是终端壳（CLI-Manager）的 bug。</strong></p>
+<ul><li><p><strong>行内模式（inline）</strong>：对话像聊天记录往下滚，输入框被"顶"在最后一行跟着滚 → AI 流式输出时输入框被推着走 = 乱跳。这是 Claude Code GitHub 上挂了 1 年多的头号 issue，影响所有终端（VSCode / SSH / Windows Terminal）。 <strong>全屏模式（fullscreen renderer）</strong>：用终端"备用屏幕"（alternate screen，<code>ESC[?1049h</code>），输入框钉死在屏幕底部，整屏刷新——输入框不再动。官方修复。</p></li></ul></section><section id="s3"><div class="sec-h"><h2>解法（官方命令）</h2><button class="copy" data-sid="s3" title="复制本节 Markdown">复制 MD</button></div><div class="tw"><table><thead><tr><th>命令 / 变量</th><th>作用</th></tr></thead><tbody><tr><td><code>/tui fullscreen</code></td><td>切全屏；写入 <code>~/.claude/settings.json</code> 的 <code>"tui": "fullscreen"</code>（持久）</td></tr><tr><td><code>/tui default</code></td><td>切回行内（写 <code>"tui": "default"</code>）</td></tr><tr><td><code>CLAUDE_CODE_NO_FLICKER=1</code></td><td>环境变量版，启动时生效，<strong>不改偏好</strong></td></tr></tbody></table></div>
+<p>命令回显语义（实测原文）："Saved. <strong>Background sessions always use the fullscreen renderer while attached</strong>; the fullscreen renderer <strong>will apply to sessions started directly with `claude`</strong>." = ① 后台会话（被 attach 时）<strong>总是</strong>全屏 ② 偏好保存后，<strong>下次直接启动</strong>的会话生效（对当前已运行的直接启动会话不立即生效）。</p></section><section id="s4"><div class="sec-h"><h2>实测事实（2026-10-11，claude 2.1.296 / Windows / 新机 xjh-new）</h2><button class="copy" data-sid="s4" title="复制本节 Markdown">复制 MD</button></div><ul><li><p><strong>这台机器官方灰度已放量</strong>：不带任何 tui 设置启动 = 自动全屏（抓 pty 输出见到 1049h，启动 1.7 秒时发出） <code>settings.json</code> 里 <code>"tui": "default"</code>（显式值）= 行内（会乱跳）；<strong>无键 = 走官方默认（当前=全屏）</strong> 全屏副作用：鼠标被 claude 接管（翻页 <code>PgUp</code>/<code>PgDn</code>、搜历史 <code>Ctrl+O</code>、<code>CLAUDE_CODE_DISABLE_MOUSE=1</code> 可关）；终端原生滚动条不再滚 claude 内容（退出 claude 后恢复）</p></li></ul></section><section id="s5"><div class="sec-h"><h2>claude 2.1.296 daemon / 后台任务架构（本次新发现）</h2><button class="copy" data-sid="s5" title="复制本节 Markdown">复制 MD</button></div><ul><li><p>用户消息可能被主会话 <strong>park 给后台 worker</strong> 执行：主进程 <code>sessions/&lt;pid&gt;.json</code> 里出现 <code>"parkedJobId": "&lt;jobid&gt;"</code> worker 进程命令行：<code>claude.exe --session-id &lt;新id&gt; --fork-session --resume &lt;原transcript.jsonl&gt; --reply-on-resume --disallowed-tools PowerShell --permission-mode acceptEdits</code>，外面套一层 <code>--bg-pty-host \\.\pipe\cc-daemon-&lt;hash&gt;-pty-&lt;jobid&gt; 131 47</code> daemon 进程：<code>claude daemon run --origin transient --spawned-by "{...}"</code>；worker 两类 <code>spare</code>（备胎）/ <code>slash</code>（任务） 🔴 Windows 上 daemon 给 bg worker 强制 <code>CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT=1</code> + <code>CLAUDE_CODE_SESSION_KIND=bg</code>（二进制证据 <code>O()==="windows"&amp;&amp;{CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT:"1"},...e.env,CLAUDE_CODE_SESSION_KIND:"bg"</code>）——<strong>这是 bg worker 自己的，不能用来推断前台会话模式</strong> 相关文件：</p> <span class="badge warn">推断</span></li><ul><li><p><code>~/.claude/sessions/&lt;pid&gt;.json</code> —— pid↔sessionId + status + <code>parkedJobId</code> + name <code>~/.claude/daemon/roster.json</code> —— worker 花名册（pid / sessionId / <strong>decModes</strong> / dispatch） <code>~/.claude/daemon/pty-pids/&lt;jobid&gt;.pid</code>、<code>attach-journal/*.json</code>（attach 记录：msgsLoaded 等） <code>~/.claude/history.jsonl</code> —— <strong>用户输入历史（含斜杠命令）</strong>！查"用户跑过什么命令"用这个 <code>~/.claude/jobs/&lt;jobid&gt;/</code></p></li></ul><ul><li><p><code>~/.claude/daemon/roster.json</code> —— worker 花名册（pid / sessionId / <strong>decModes</strong> / dispatch） <code>~/.claude/daemon/pty-pids/&lt;jobid&gt;.pid</code>、<code>attach-journal/*.json</code>（attach 记录：msgsLoaded 等） <code>~/.claude/history.jsonl</code> —— <strong>用户输入历史（含斜杠命令）</strong>！查"用户跑过什么命令"用这个 <code>~/.claude/jobs/&lt;jobid&gt;/</code></p></li></ul><ul><li><p><code>~/.claude/daemon/pty-pids/&lt;jobid&gt;.pid</code>、<code>attach-journal/*.json</code>（attach 记录：msgsLoaded 等） <code>~/.claude/history.jsonl</code> —— <strong>用户输入历史（含斜杠命令）</strong>！查"用户跑过什么命令"用这个 <code>~/.claude/jobs/&lt;jobid&gt;/</code></p></li></ul><ul><li><p><code>~/.claude/history.jsonl</code> —— <strong>用户输入历史（含斜杠命令）</strong>！查"用户跑过什么命令"用这个 <code>~/.claude/jobs/&lt;jobid&gt;/</code></p></li></ul><ul><li><p><code>~/.claude/jobs/&lt;jobid&gt;/</code></p></li></ul></ul></section><section id="s6"><div class="sec-h"><h2>诊断手法（判一个 claude 会话是全屏还是行内）</h2><button class="copy" data-sid="s6" title="复制本节 Markdown">复制 MD</button></div><ol><li><p><strong>硬特征</strong>：启动序列里的 <code>ESC[?1049h</code>（进备用屏）+ 鼠标追踪 DECSET（<code>1000h/1002h/1003h/1006h</code>）。<strong>行内模式没有这些</strong>（只有 1004/2004/2031） ⚠️ <strong>PTY 回放缓冲 ~512KB 会把启动序列冲掉</strong> → 抓到的量 &gt; 512KB = 缓冲满 = 启动序列已丢（1049h 必然找不到，<strong>别据此下"行内"结论</strong>）；<strong>找"缓冲没满"的会话</strong>（如只抓到 140KB 的）看开头才有启动序列 辅助指纹（<strong>不可单独定罪</strong>）：换行密度（行内 ~9/KB、全屏纯重绘 ~1/KB）、底部行定位占比——两种模式都是增量重绘，光看指纹区分不了，必须回到第 1 条 抓 pty 输出（CLI-Manager 环境）：<code>GET /api/terminal/sessions</code>（Cookie <code>cli_manager_password=&lt;密码&gt;</code> 认证）→ WS <code>ws://127.0.0.1:17999/ws/pty/&lt;id&gt;?password=&lt;密码&gt;</code> <strong>只读订阅</strong>（历史=JSON <code>{"type":"output","data":base64}</code>，实时=纯 base64 文本；只有发 <code>{"type":"write","data":...}</code> 才写入 → 只读探测安全） 进程对应：<code>Get-CimInstance Win32_Process -Filter "Name='claude.exe'"</code> 看命令行（<code>--resume</code> / <code>--fork-session</code> / <code>--bg-pty-host</code> 区分主进程 / worker）</p></li></ol></section><section id="s7"><div class="sec-h"><h2>🔴 教训：在用户机器上测试 <code>/tui</code> 会污染用户偏好</h2><button class="copy" data-sid="s7" title="复制本节 Markdown">复制 MD</button></div><p>测试时跑了 <code>/tui default</code>（想验证切换效果），<strong>把用户的 settings.json 从"无键(全屏)"改成了 `"tui": "default"`</strong> → 用户重启 claude 后变回行内模式，<strong>还以为是没修好</strong>。</p>
+<ul><li><p><strong>测 /tui 前先备份 settings.json</strong>，测完恢复（备份 → Python UTF-8 写 → <code>json.load</code> 校验） 恢复法：改 <code>"tui"</code> 键值（无键=官方默认；fullscreen=锁定全屏） 重启 claude 会重新读 settings → 偏好改动<strong>下次启动才生效</strong>（对已运行会话无效）</p></li></ul></section><section id="s8"><div class="sec-h"><h2>反例 / 不要这样</h2><button class="copy" data-sid="s8" title="复制本节 Markdown">复制 MD</button></div><ul><li><p>❌ 别在终端壳（CLI-Manager / Windows Terminal 等）代码里找"乱跳"根因——模式选择在 claude 内部，终端壳只照实显示字节流 ❌ 别只看"换行密度/定位密度"下结论（两种模式都是增量重绘，指纹相似；必须找 1049h / 鼠标模式这类硬特征） ❌ 别把 <code>CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT=1</code>（bg worker 环境变量）当成"前台会话也全屏"的证据 ❌ 别用"<code>/tui fullscreen</code> 后界面没变化"判断没生效——<strong>bg attached 会话本来就总是全屏</strong>，命令回显已说明</p></li></ul></section><section id="s9"><div class="sec-h"><h2>适用范围</h2><button class="copy" data-sid="s9" title="复制本节 Markdown">复制 MD</button></div><ul><li><p>claude 2.1.296 / Windows 实测；全屏模式本身是官方功能（<code>/tui</code>、<code>NO_FLICKER</code> 均在 claude.exe 二进制中确认） "行内模式打字乱跳"的机制对所有终端通用；本文第 4 节 pty 探测手法是 CLI-Manager 专属（其他终端壳同理可抓自己的输出流） 不适用：非 claude 的其他 CLI 工具（症状相似但机制不同）</p> <span class="badge ok">已实测</span></li></ul></section></div></div><div class="panel" data-tab="tab-CLI-Manager"><div class="doc"><div class="doc-h"><h1>web 远程打字延迟根治：local echo 乐观回显（2026-08-23）</h1><div class="d">手机远程访问终端打字延迟根治=local echo乐观回显（立即本地显示+echoBuf按前缀去重+2s超时暂停检测）</div><div class="tags"><span class="tag cat">CLI-Manager</span><span class="tag">type: project</span><span class="tag">cli-manager-web-local-echo</span><span class="tag">2026-08-23_web远程打字延迟根治local-echo.md</span></div></div><section id="s10"><div class="sec-h"><h2>背景</h2><button class="copy" data-sid="s10" title="复制本节 Markdown">复制 MD</button></div><p>手机经 cli.xyuai.me（frp → VPS 154.36.178.122，RTT 500ms+）操作真实 xterm 终端，每个字符要 PTY 回显才算数，打字感觉卡顿。dsh 感觉快是因为它是<strong>普通 HTML 输入框</strong>（字符浏览器本地渲染，回车才发送），不是真实终端。真实终端无法"本地渲染回车发送"——每字符必须发 PTY 等确认。</p></section><section id="s11"><div class="sec-h"><h2>方案：WebTerminal 三重机制（src/web/WebApp.tsx 的 WebTerminal）</h2><button class="copy" data-sid="s11" title="复制本节 Markdown">复制 MD</button></div><ol><li><p><strong>乐观回显</strong>：<code>onData</code> 可打印字符立即 <code>term.write(data)</code> 本地显示 + 记入 <code>echoBuf</code> <strong>按前缀去重</strong>：<code>onPtyOutput</code> 收到回显，逐字符消费与 <code>echoBuf</code> 匹配的前缀（bash 默认逐字符回显正好对上），只写剩余 → 不双重显示 <strong>2s 超时暂停</strong>：echoBuf 2s 未被回显消费 → 判定 PTY 不回显（密码 <code>stty -echo</code>/Claude Code/vim TUI 自绘）→ <code>echoSuspended=true</code> 暂停本地 echo（防密码明文泄漏、字符闪现），按回车恢复</p></li></ol></section><section id="s12"><div class="sec-h"><h2>关键细节</h2><button class="copy" data-sid="s12" title="复制本节 Markdown">复制 MD</button></div><ul><li><p><strong>退格不本地画屏</strong>：bash 会回显退格序列（<code>\b \b</code> / <code>\x1b[D \x1b[K</code>），本地也 term.write 退格会<strong>双删乱屏</strong>。退格只清 echoBuf，等 bash 回显 <strong>回车/控制序列（\x1b 开头）不本地 echo</strong>：交给后端回显，避免本地画错光标；回车时 <code>echoSuspended=false</code> 恢复 <strong>桌面端 XTermTerminal 不启用</strong>（本地 PTY 回显 0ms）；WebTerminal 只在 web 浏览器渲染，所以只在 web 端加 <strong>dist 热生效</strong>：web server.rs <code>frontend_handler</code> 每次请求 <code>fs::read</code> + index.html no-cache + assets 带内容 hash → <code>npm run build</code> 后<strong>刷新浏览器即生效，无需重启 web 服务</strong> <strong>性能基线</strong>：输入走 WS 单程（~1×RTT 无握手）+ local echo 显示 0ms；命令执行结果仍要等 RTT（物理限制，代码无法消除）</p></li></ul></section><section id="s13"><div class="sec-h"><h2>物理局限</h2><button class="copy" data-sid="s13" title="复制本节 Markdown">复制 MD</button></div><p>VPS 在海外 RTT 500ms+ 是物理的。local echo 只解决"显示即时"，不解决"执行结果返回"。真物理根治 = 换香港/新加坡 VPS。</p></section><section id="s14"><div class="sec-h"><h2>相关</h2><button class="copy" data-sid="s14" title="复制本节 Markdown">复制 MD</button></div><p>[[cli-manager-每词一行修复]]</p></section></div><div class="doc"><div class="doc-h"><h1>CLI-Manager 终端&quot;每词一行&quot;修复经验（2026-08-23）</h1><div class="d">双端两套终端实现必须一起改；"F12打开就恢复"=布局时序bug；xterm cellWidth未就绪的中间错误列数要用动态校验</div><div class="tags"><span class="tag cat">CLI-Manager</span><span class="tag">type: project</span><span class="tag">CLI-Manager终端每词一行修复经验</span><span class="tag">2026-08-23_终端每词一行修复经验.md</span></div></div><section id="s15"><div class="sec-h"><h2>前言</h2><button class="copy" data-sid="s15" title="复制本节 Markdown">复制 MD</button></div><p>折腾了多轮才修好的 bug，沉淀三条硬经验：</p></section><section id="s16"><div class="sec-h"><h2>1. 双端同一功能可能有两套独立实现，必须一起查一起改</h2><button class="copy" data-sid="s16" title="复制本节 Markdown">复制 MD</button></div><p>CLI-Manager 是 exe + web 双模式，前端看似共用源码，但<strong>同一功能可能有两份实现文件</strong>：</p>
+<ul><li><p>桌面终端：<code>src/components/XTermTerminal.tsx</code> web 终端：<code>src/web/WebApp.tsx</code> 里的 <code>WebTerminal</code></p></li></ul>
+<p>曾只修了桌面端 XTermTerminal 的 safeFit/onResize 防御，web 端 WebTerminal 一直裸奔 → 用户浏览器里一直"每词一行"。<strong>排查任何 bug 先问自己：这个功能有几份实现？两端都要改。</strong></p></section><section id="s17"><div class="sec-h"><h2>2. "打开 F12 / 改窗口大小就恢复正常" = 布局时序 bug 信号</h2><button class="copy" data-sid="s17" title="复制本节 Markdown">复制 MD</button></div><p>用户说"打开 F12 就恢复"不是玄学，是<strong>关键线索</strong>：F12 改变 WebView 尺寸 → ResizeObserver 触发 → 重新 fit → 才写入正确值。说明<strong>初始值算错后没人重算</strong>（ResizeObserver 只在容器尺寸变化时触发）。以后遇到这种线索，直接去查初始计算时机，别忽略。</p></section><section id="s18"><div class="sec-h"><h2>3. xterm fit 的隐藏坑：cellWidth 未就绪算出"中间错误列数"</h2><button class="copy" data-sid="s18" title="复制本节 Markdown">复制 MD</button></div><ul><li><p><code>cellWidth</code>（字符宽）在 xterm canvas 首帧渲染前未就绪 此时 <code>fit()</code> 会算出<strong>"容器明明很宽、cols 却偏小"的中间错误值</strong>（约 15~40 列，不是极端的 2 列） 固定阈值 <code>cols &lt; 10</code> 拦不住这个区间 → 错误值直接写入 PTY → 每词一行 <strong>正解：动态合理性校验</strong>——容器宽 &gt;200px 时若 <code>cols &lt; 容器宽/18</code>（不足应容纳列数一半）判定 cellWidth 未就绪 → <strong>不写入 PTY</strong> + 延迟 200ms 重试（最多 8 次），直到 cellWidth 就绪。参考 <code>XTermTerminal.safeFit</code> / <code>WebTerminal.safeFit</code> 的当前实现。 另配：挂载后延迟补 fit（RAF + 250ms + 800ms），保证最终必有一次在 cellWidth 就绪后执行。</p></li></ul></section><section id="s19"><div class="sec-h"><h2>教训：报 bug 别扩大改动范围</h2><button class="copy" data-sid="s19" title="复制本节 Markdown">复制 MD</button></div><p>用户报"终端堆在一起"，我误判成 Git 面板挤压，改了一堆 Git UI，结果不是 → 惹恼用户。<strong>先确认是哪个端（exe 还是 web）、哪个视图，再动手</strong>；不相关的改动主动回滚。</p>
+<p><strong>Why:</strong> 双端两套实现 + 布局时序 + xterm fit 的 cellWidth 坑是反复踩的雷，一次记全避免再花几轮。 <strong>How to apply:</strong> 修终端/布局类 bug 时：先定位端与视图 → 排查所有实现文件 → 怀疑 fit 时序时用动态校验而非固定阈值。</p></section></div></div><script type="text/markdown" id="md-s1">**触发场景**：用户说"AI 生成内容的时候打字，输入框区域乱跳（左右或位置跳），AI 不生成时打字正常"。在 CLI-Manager（或任何终端壳）里跑 claude 都可能报这个。</script><script type="text/markdown" id="md-s2">**这是 Claude Code 自身的「行内渲染模式」问题，不是终端壳（CLI-Manager）的 bug。**
+
+- **行内模式（inline）**：对话像聊天记录往下滚，输入框被"顶"在最后一行跟着滚 → AI 流式输出时输入框被推着走 = 乱跳。这是 Claude Code GitHub 上挂了 1 年多的头号 issue，影响所有终端（VSCode / SSH / Windows Terminal）。
+- **全屏模式（fullscreen renderer）**：用终端"备用屏幕"（alternate screen，`ESC[?1049h`），输入框钉死在屏幕底部，整屏刷新——输入框不再动。官方修复。</script><script type="text/markdown" id="md-s3">| 命令 / 变量 | 作用 |
+|---|---|
+| `/tui fullscreen` | 切全屏；写入 `~/.claude/settings.json` 的 `"tui": "fullscreen"`（持久） |
+| `/tui default` | 切回行内（写 `"tui": "default"`） |
+| `CLAUDE_CODE_NO_FLICKER=1` | 环境变量版，启动时生效，**不改偏好** |
+
+命令回显语义（实测原文）："Saved. **Background sessions always use the fullscreen renderer while attached**; the fullscreen renderer **will apply to sessions started directly with `claude`**."
+= ① 后台会话（被 attach 时）**总是**全屏 ② 偏好保存后，**下次直接启动**的会话生效（对当前已运行的直接启动会话不立即生效）。</script><script type="text/markdown" id="md-s4">- **这台机器官方灰度已放量**：不带任何 tui 设置启动 = 自动全屏（抓 pty 输出见到 1049h，启动 1.7 秒时发出）
+- `settings.json` 里 `"tui": "default"`（显式值）= 行内（会乱跳）；**无键 = 走官方默认（当前=全屏）**
+- 全屏副作用：鼠标被 claude 接管（翻页 `PgUp`/`PgDn`、搜历史 `Ctrl+O`、`CLAUDE_CODE_DISABLE_MOUSE=1` 可关）；终端原生滚动条不再滚 claude 内容（退出 claude 后恢复）</script><script type="text/markdown" id="md-s5">- 用户消息可能被主会话 **park 给后台 worker** 执行：主进程 `sessions/<pid>.json` 里出现 `"parkedJobId": "<jobid>"`
+- worker 进程命令行：`claude.exe --session-id <新id> --fork-session --resume <原transcript.jsonl> --reply-on-resume --disallowed-tools PowerShell --permission-mode acceptEdits`，外面套一层 `--bg-pty-host \\.\pipe\cc-daemon-<hash>-pty-<jobid> 131 47`
+- daemon 进程：`claude daemon run --origin transient --spawned-by "{...}"`；worker 两类 `spare`（备胎）/ `slash`（任务）
+- 🔴 Windows 上 daemon 给 bg worker 强制 `CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT=1` + `CLAUDE_CODE_SESSION_KIND=bg`（二进制证据 `O()==="windows"&&{CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT:"1"},...e.env,CLAUDE_CODE_SESSION_KIND:"bg"`）——**这是 bg worker 自己的，不能用来推断前台会话模式**
+- 相关文件：
+  - `~/.claude/sessions/<pid>.json` —— pid↔sessionId + status + `parkedJobId` + name
+  - `~/.claude/daemon/roster.json` —— worker 花名册（pid / sessionId / **decModes** / dispatch）
+  - `~/.claude/daemon/pty-pids/<jobid>.pid`、`attach-journal/*.json`（attach 记录：msgsLoaded 等）
+  - `~/.claude/history.jsonl` —— **用户输入历史（含斜杠命令）**！查"用户跑过什么命令"用这个
+  - `~/.claude/jobs/<jobid>/`</script><script type="text/markdown" id="md-s6">1. **硬特征**：启动序列里的 `ESC[?1049h`（进备用屏）+ 鼠标追踪 DECSET（`1000h/1002h/1003h/1006h`）。**行内模式没有这些**（只有 1004/2004/2031）
+2. ⚠️ **PTY 回放缓冲 ~512KB 会把启动序列冲掉** → 抓到的量 > 512KB = 缓冲满 = 启动序列已丢（1049h 必然找不到，**别据此下"行内"结论**）；**找"缓冲没满"的会话**（如只抓到 140KB 的）看开头才有启动序列
+3. 辅助指纹（**不可单独定罪**）：换行密度（行内 ~9/KB、全屏纯重绘 ~1/KB）、底部行定位占比——两种模式都是增量重绘，光看指纹区分不了，必须回到第 1 条
+4. 抓 pty 输出（CLI-Manager 环境）：`GET /api/terminal/sessions`（Cookie `cli_manager_password=<密码>` 认证）→ WS `ws://127.0.0.1:17999/ws/pty/<id>?password=<密码>` **只读订阅**（历史=JSON `{"type":"output","data":base64}`，实时=纯 base64 文本；只有发 `{"type":"write","data":...}` 才写入 → 只读探测安全）
+5. 进程对应：`Get-CimInstance Win32_Process -Filter "Name='claude.exe'"` 看命令行（`--resume` / `--fork-session` / `--bg-pty-host` 区分主进程 / worker）</script><script type="text/markdown" id="md-s7">测试时跑了 `/tui default`（想验证切换效果），**把用户的 settings.json 从"无键(全屏)"改成了 `"tui": "default"`** → 用户重启 claude 后变回行内模式，**还以为是没修好**。
+
+- **测 /tui 前先备份 settings.json**，测完恢复（备份 → Python UTF-8 写 → `json.load` 校验）
+- 恢复法：改 `"tui"` 键值（无键=官方默认；fullscreen=锁定全屏）
+- 重启 claude 会重新读 settings → 偏好改动**下次启动才生效**（对已运行会话无效）</script><script type="text/markdown" id="md-s8">- ❌ 别在终端壳（CLI-Manager / Windows Terminal 等）代码里找"乱跳"根因——模式选择在 claude 内部，终端壳只照实显示字节流
+- ❌ 别只看"换行密度/定位密度"下结论（两种模式都是增量重绘，指纹相似；必须找 1049h / 鼠标模式这类硬特征）
+- ❌ 别把 `CLAUDE_CODE_ALT_SCREEN_FULL_REPAINT=1`（bg worker 环境变量）当成"前台会话也全屏"的证据
+- ❌ 别用"`/tui fullscreen` 后界面没变化"判断没生效——**bg attached 会话本来就总是全屏**，命令回显已说明</script><script type="text/markdown" id="md-s9">- claude 2.1.296 / Windows 实测；全屏模式本身是官方功能（`/tui`、`NO_FLICKER` 均在 claude.exe 二进制中确认）
+- "行内模式打字乱跳"的机制对所有终端通用；本文第 4 节 pty 探测手法是 CLI-Manager 专属（其他终端壳同理可抓自己的输出流）
+- 不适用：非 claude 的其他 CLI 工具（症状相似但机制不同）</script><script type="text/markdown" id="md-s10">手机经 cli.xyuai.me（frp → VPS 154.36.178.122，RTT 500ms+）操作真实 xterm 终端，每个字符要 PTY 回显才算数，打字感觉卡顿。dsh 感觉快是因为它是**普通 HTML 输入框**（字符浏览器本地渲染，回车才发送），不是真实终端。真实终端无法"本地渲染回车发送"——每字符必须发 PTY 等确认。</script><script type="text/markdown" id="md-s11">1. **乐观回显**：`onData` 可打印字符立即 `term.write(data)` 本地显示 + 记入 `echoBuf`
+2. **按前缀去重**：`onPtyOutput` 收到回显，逐字符消费与 `echoBuf` 匹配的前缀（bash 默认逐字符回显正好对上），只写剩余 → 不双重显示
+3. **2s 超时暂停**：echoBuf 2s 未被回显消费 → 判定 PTY 不回显（密码 `stty -echo`/Claude Code/vim TUI 自绘）→ `echoSuspended=true` 暂停本地 echo（防密码明文泄漏、字符闪现），按回车恢复</script><script type="text/markdown" id="md-s12">- **退格不本地画屏**：bash 会回显退格序列（`\b \b` / `\x1b[D \x1b[K`），本地也 term.write 退格会**双删乱屏**。退格只清 echoBuf，等 bash 回显
+- **回车/控制序列（\x1b 开头）不本地 echo**：交给后端回显，避免本地画错光标；回车时 `echoSuspended=false` 恢复
+- **桌面端 XTermTerminal 不启用**（本地 PTY 回显 0ms）；WebTerminal 只在 web 浏览器渲染，所以只在 web 端加
+- **dist 热生效**：web server.rs `frontend_handler` 每次请求 `fs::read` + index.html no-cache + assets 带内容 hash → `npm run build` 后**刷新浏览器即生效，无需重启 web 服务**
+- **性能基线**：输入走 WS 单程（~1×RTT 无握手）+ local echo 显示 0ms；命令执行结果仍要等 RTT（物理限制，代码无法消除）</script><script type="text/markdown" id="md-s13">VPS 在海外 RTT 500ms+ 是物理的。local echo 只解决"显示即时"，不解决"执行结果返回"。真物理根治 = 换香港/新加坡 VPS。</script><script type="text/markdown" id="md-s14">[[cli-manager-每词一行修复]]</script><script type="text/markdown" id="md-s15">折腾了多轮才修好的 bug，沉淀三条硬经验：</script><script type="text/markdown" id="md-s16">CLI-Manager 是 exe + web 双模式，前端看似共用源码，但**同一功能可能有两份实现文件**：
+- 桌面终端：`src/components/XTermTerminal.tsx`
+- web 终端：`src/web/WebApp.tsx` 里的 `WebTerminal`
+
+曾只修了桌面端 XTermTerminal 的 safeFit/onResize 防御，web 端 WebTerminal 一直裸奔 → 用户浏览器里一直"每词一行"。**排查任何 bug 先问自己：这个功能有几份实现？两端都要改。**</script><script type="text/markdown" id="md-s17">用户说"打开 F12 就恢复"不是玄学，是**关键线索**：F12 改变 WebView 尺寸 → ResizeObserver 触发 → 重新 fit → 才写入正确值。说明**初始值算错后没人重算**（ResizeObserver 只在容器尺寸变化时触发）。以后遇到这种线索，直接去查初始计算时机，别忽略。</script><script type="text/markdown" id="md-s18">- `cellWidth`（字符宽）在 xterm canvas 首帧渲染前未就绪
+- 此时 `fit()` 会算出**"容器明明很宽、cols 却偏小"的中间错误值**（约 15~40 列，不是极端的 2 列）
+- 固定阈值 `cols < 10` 拦不住这个区间 → 错误值直接写入 PTY → 每词一行
+- **正解：动态合理性校验**——容器宽 >200px 时若 `cols < 容器宽/18`（不足应容纳列数一半）判定 cellWidth 未就绪 → **不写入 PTY** + 延迟 200ms 重试（最多 8 次），直到 cellWidth 就绪。参考 `XTermTerminal.safeFit` / `WebTerminal.safeFit` 的当前实现。
+- 另配：挂载后延迟补 fit（RAF + 250ms + 800ms），保证最终必有一次在 cellWidth 就绪后执行。</script><script type="text/markdown" id="md-s19">用户报"终端堆在一起"，我误判成 Git 面板挤压，改了一堆 Git UI，结果不是 → 惹恼用户。**先确认是哪个端（exe 还是 web）、哪个视图，再动手**；不相关的改动主动回滚。
+
+**Why:** 双端两套实现 + 布局时序 + xterm fit 的 cellWidth 坑是反复踩的雷，一次记全避免再花几轮。
+**How to apply:** 修终端/布局类 bug 时：先定位端与视图 → 排查所有实现文件 → 怀疑 fit 时序时用动态校验而非固定阈值。</script>
+<footer>生成时间 2026-10-11 04:27:21 · 生成器 <code>make_report.py</code>（单文件、零外部依赖、离线可开）<br>输入 3 个 .md · 小节 19 · 分组 2 · tab 2</footer>
+</main>
+
+<script>
+(function(){
+  "use strict";
+  var KEY = "mr:v1:" + "ae6161c0cc";
+  var store = {
+    get:function(k,d){ try{ var v=localStorage.getItem(KEY+k); return v===null?d:v; }catch(e){ return d; } },
+    set:function(k,v){ try{ localStorage.setItem(KEY+k,v); }catch(e){} }
+  };
+
+  /* ── tab ── */
+  var tabsEl = document.getElementById("tabs");
+  var tabs = [].slice.call(document.querySelectorAll(".tb"));
+  var panels = [].slice.call(document.querySelectorAll(".panel"));
+  function showTab(id, push){
+    var i = tabs.findIndex(function(t){ return t.dataset.tab === id; });
+    if (i < 0) i = 0;
+    tabs.forEach(function(t){ t.classList.toggle("on", t === tabs[i]); });
+    panels.forEach(function(p){ p.classList.toggle("on", p.dataset.tab === id); });
+    store.set("tab", id);
+    document.querySelectorAll(".ng").forEach(function(g){
+      if (g.dataset.tab === id) g.dataset.open = "1";
+    });
+    if (push && tabs[i]) tabs[i].scrollIntoView({block:"nearest"});
+    paint();
+  }
+  tabs.forEach(function(t){ t.addEventListener("click", function(){ showTab(t.dataset.tab); }); });
+
+  /* ── 导航分组折叠 ── */
+  document.querySelectorAll(".ng-h").forEach(function(h){
+    var g = h.parentNode;
+    g.dataset.open = store.get("g:" + g.dataset.group, "1");
+    h.addEventListener("click", function(){
+      g.dataset.open = g.dataset.open === "1" ? "0" : "1";
+      store.set("g:" + g.dataset.group, g.dataset.open);
+    });
+  });
+
+  /* ── 搜索过滤（只过滤导航） ── */
+  var q = document.getElementById("q"), qclr = document.getElementById("qclr");
+  var nav = document.getElementById("nav");
+  function filter(){
+    var kw = q.value.trim().toLowerCase();
+    qclr.className = kw ? "on" : "";
+    nav.querySelectorAll(".ni").forEach(function(a){
+      var hit = !kw || a.dataset.kw.indexOf(kw) >= 0;
+      a.classList.toggle("hide", !hit);
+    });
+    nav.querySelectorAll(".ng").forEach(function(g){
+      var any = [].slice.call(g.querySelectorAll(".ni")).some(function(a){ return !a.classList.contains("hide"); });
+      g.classList.toggle("hide", !any);
+      if (kw && any) g.dataset.open = "1";
+    });
+    var none = nav.querySelector(".none");
+    if (none) none.style.display = nav.querySelectorAll(".ni:not(.hide)").length ? "none" : "";
+  }
+  q.addEventListener("input", filter);
+  qclr.addEventListener("click", function(){ q.value = ""; filter(); q.focus(); });
+  document.addEventListener("keydown", function(e){
+    if (e.key === "/" && document.activeElement !== q){ e.preventDefault(); q.focus(); q.select(); }
+    if (e.key === "Escape" && document.activeElement === q){ q.value = ""; filter(); q.blur(); }
+  });
+
+  /* ── 锚点：瞬时跳转（禁止平滑） ── */
+  document.addEventListener("click", function(e){
+    var a = e.target.closest && e.target.closest('a[href^="#"]');
+    if (!a) return;
+    var el = document.getElementById(decodeURIComponent(a.getAttribute("href").slice(1)));
+    if (!el) return;
+    e.preventDefault();
+    var tab = el.closest(".panel");
+    if (tab) showTab(tab.dataset.tab);
+    var y = el.getBoundingClientRect().top + window.pageYOffset - (parseInt(getComputedStyle(document.documentElement).getPropertyValue("--top-h")) || 92) - 10;
+    window.scrollTo(0, Math.max(0, y));          /* instant：scroll-behavior 已是 auto */
+    history.replaceState(null, "", "#" + el.id);
+    paint();
+  });
+
+  /* ── 复制本节 Markdown ── */
+  document.addEventListener("click", function(e){
+    var b = e.target.closest && e.target.closest(".copy");
+    if (!b) return;
+    var src = document.getElementById("md-" + b.dataset.sid);
+    if (!src) return;
+    var txt = src.textContent;
+    var done = function(){ var o=b.textContent; b.textContent="已复制 ✓"; b.classList.add("ok");
+      setTimeout(function(){ b.textContent=o; b.classList.remove("ok"); }, 1400); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(txt).then(done, function(){ fallback(txt, done); });
+    } else fallback(txt, done);
+  });
+  function fallback(txt, cb){
+    var ta = document.createElement("textarea");
+    ta.value = txt; ta.style.position="fixed"; ta.style.left="-9999px";
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand("copy"); cb(); } catch(err){}
+    document.body.removeChild(ta);
+  }
+
+  /* ── 当前章节：IntersectionObserver（不用 scroll 轮询） ── */
+  var crumb = document.getElementById("crumb");
+  var links = [].slice.call(document.querySelectorAll(".ni"));
+  var secs = links.map(function(a){ return document.getElementById(a.dataset.sid); }).filter(Boolean);
+  var visible = new Set();
+  function paint(){
+    var cur = null;
+    for (var i = secs.length - 1; i >= 0; i--) {
+      if (visible.has(secs[i])) { cur = secs[i]; break; }
+    }
+    if (!cur && secs.length) cur = secs[0];
+    links.forEach(function(a){ a.classList.toggle("on", cur && a.dataset.sid === cur.id); });
+    var act = links.find(function(a){ return cur && a.dataset.sid === cur.id; });
+    if (act){
+      var g = act.closest(".ng");
+      crumb.innerHTML = '<span class="g" data-tab="' + act.dataset.tab + '">' + (g ? g.dataset.group : "") +
+        '</span><span class="sep">›</span><span class="cur">' + (act.dataset.title || act.textContent) + "</span>";
+    }
+  }
+  var io = new IntersectionObserver(function(entries){
+    entries.forEach(function(en){ en.isIntersecting ? visible.add(en.target) : visible.delete(en.target); });
+    paint();
+  }, { rootMargin: "-" + (parseInt(getComputedStyle(document.documentElement).getPropertyValue("--top-h")) || 92) + "px 0px -55% 0px", threshold: 0 });
+  secs.forEach(function(s){ io.observe(s); });
+
+  crumb.addEventListener("click", function(e){
+    var g = e.target.closest("[data-tab]");
+    if (g) showTab(g.dataset.tab);
+  });
+
+  /* ── 初始 ── */
+  var hash = location.hash.slice(1);
+  var startTab = null;
+  if (hash) {
+    var he = document.getElementById(hash);
+    if (he && he.closest(".panel")) startTab = he.closest(".panel").dataset.tab;
+  }
+  showTab(startTab || store.get("tab", tabs.length ? tabs[0].dataset.tab : ""));
+  if (hash) {
+    var el2 = document.getElementById(hash);
+    if (el2) setTimeout(function(){
+      var y = el2.getBoundingClientRect().top + window.pageYOffset -
+              (parseInt(getComputedStyle(document.documentElement).getPropertyValue("--top-h")) || 92) - 10;
+      window.scrollTo(0, Math.max(0, y));
+      paint();
+    }, 0);
+  }
+  filter();
+})();
+</script>
+</body>
+</html>
