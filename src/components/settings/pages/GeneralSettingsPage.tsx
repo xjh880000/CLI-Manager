@@ -1,7 +1,10 @@
-import { useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/select";
+import { isTauri, checkPathsExist } from "../../../lib/api";
 import {
   useSettingsStore,
   type DarkThemePalette,
@@ -167,6 +170,32 @@ export function GeneralSettingsPage() {
   const debugMode = useSettingsStore((s) => s.debugMode);
   const setTheme = useSettingsStore((s) => s.setTheme);
   const update = useSettingsStore((s) => s.update);
+  const defaultNewTerminalCwd = useSettingsStore((s) => s.defaultNewTerminalCwd);
+  const [cwdError, setCwdError] = useState<string | null>(null);
+
+  /** 失焦时校验目录存在性（不阻止保存，仅提示；新建时另有回退兜底）。 */
+  const handleCwdBlur = useCallback(async () => {
+    const raw = useSettingsStore.getState().defaultNewTerminalCwd.trim().replace(/^["']+|["']+$/g, "").trim();
+    if (!raw) {
+      setCwdError(null);
+      return;
+    }
+    try {
+      const [exists] = await checkPathsExist([raw]);
+      setCwdError(exists ? null : "该路径不存在，请检查后重试");
+    } catch {
+      /* 校验接口不可用时不误报 */
+      setCwdError(null);
+    }
+  }, []);
+
+  const handlePickCwd = useCallback(async () => {
+    const selected = await open({ directory: true, title: "选择新终端默认目录" });
+    if (selected) {
+      await update("defaultNewTerminalCwd", selected);
+      setCwdError(null);
+    }
+  }, [update]);
 
   const isCustomFontFamily = useMemo(
     () => !FONT_FAMILY_OPTIONS.some((opt) => opt.value === fontFamily),
@@ -293,6 +322,33 @@ export function GeneralSettingsPage() {
                   </option>
                 ))}
               </Select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-xs text-on-surface-variant">新终端默认目录</label>
+              <div className="flex items-center gap-2">
+                <Input
+                  value={defaultNewTerminalCwd}
+                  onChange={(e) => {
+                    update("defaultNewTerminalCwd", e.target.value);
+                    if (cwdError) setCwdError(null);
+                  }}
+                  onBlur={() => void handleCwdBlur()}
+                  placeholder="留空 = 系统默认（用户主目录）"
+                  aria-label="新终端默认目录"
+                  className="flex-1"
+                  spellCheck={false}
+                />
+                {isTauri() && (
+                  <Button variant="outline" size="sm" onClick={() => void handlePickCwd()}>
+                    浏览…
+                  </Button>
+                )}
+              </div>
+              <div className="mt-1 text-[11px] text-text-muted">
+                「+ 新建」、Ctrl+T、命令面板创建的通用终端会落在此目录；目录不存在时自动回退到系统默认。
+              </div>
+              {cwdError && <div className="mt-1 text-[11px] text-danger">{cwdError}</div>}
             </div>
 
             <div>

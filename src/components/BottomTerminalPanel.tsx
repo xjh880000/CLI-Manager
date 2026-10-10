@@ -22,6 +22,7 @@ export function BottomTerminalPanel({ onClose }: Props) {
   const setPanelActive = useTerminalStore((s) => s.setPanelActiveSession);
   const closePanelSession = useTerminalStore((s) => s.closePanelSession);
   const createPanelSession = useTerminalStore((s) => s.createPanelSession);
+  const createDefaultPanelSession = useTerminalStore((s) => s.createDefaultPanelSession);
   const sessionStatuses = useTerminalStore((s) => s.sessionStatuses);
   const projects = useProjectStore((s) => s.projects);
 
@@ -61,8 +62,9 @@ export function BottomTerminalPanel({ onClose }: Props) {
         return;
       }
     }
-    createPanelSession(undefined, undefined, "Terminal");
-  }, [activeSession, projects, createPanelSession]);
+    // 无活跃项目时走通用终端（cwd 取「新终端默认目录」设置）
+    createDefaultPanelSession("Terminal");
+  }, [activeSession, projects, createPanelSession, createDefaultPanelSession]);
 
   return (
     <div className="flex h-full min-h-0" style={{ "--terminal-bridge-color": terminalBridgeColor } as React.CSSProperties}>

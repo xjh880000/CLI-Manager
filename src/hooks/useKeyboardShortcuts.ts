@@ -37,8 +37,9 @@ export function useKeyboardShortcuts(bottomPanelOpen?: boolean, toggleBottomPane
   const activeSessionId = useTerminalStore((s) => s.activeSessionId);
   const setActive = useTerminalStore((s) => s.setActive);
   const closeSession = useTerminalStore((s) => s.closeSession);
-  const createSession = useTerminalStore((s) => s.createSession);
+  const createDefaultSession = useTerminalStore((s) => s.createDefaultSession);
   const createPanelSession = useTerminalStore((s) => s.createPanelSession);
+  const createDefaultPanelSession = useTerminalStore((s) => s.createDefaultPanelSession);
   const panelActiveSessionId = useTerminalStore((s) => s.panelActiveSessionId);
   const setPanelActiveSession = useTerminalStore((s) => s.setPanelActiveSession);
   const shortcuts = useSettingsStore((s) => s.keyboardShortcuts);
@@ -116,7 +117,7 @@ export function useKeyboardShortcuts(bottomPanelOpen?: boolean, toggleBottomPane
         if (viewMode === "compact") return;
         e.preventDefault();
         e.stopPropagation();
-        createSession(undefined, undefined, "Terminal");
+        createDefaultSession("Terminal");
         return;
       }
 
@@ -141,7 +142,7 @@ export function useKeyboardShortcuts(bottomPanelOpen?: boolean, toggleBottomPane
             return;
           }
         }
-        createPanelSession(undefined, undefined, "Terminal");
+        createDefaultPanelSession("Terminal");
         return;
       }
 
@@ -200,8 +201,8 @@ export function useKeyboardShortcuts(bottomPanelOpen?: boolean, toggleBottomPane
             return;
           }
         }
-        // 没有项目时 fallback 到通用终端
-        terminalStore.createSession(undefined, undefined, "Terminal");
+        // 没有项目时 fallback 到通用终端（cwd 取「新终端默认目录」设置）
+        terminalStore.createDefaultSession("Terminal");
         return;
       }
 
@@ -286,5 +287,5 @@ export function useKeyboardShortcuts(bottomPanelOpen?: boolean, toggleBottomPane
 
     window.addEventListener("keydown", handler, true);
     return () => window.removeEventListener("keydown", handler, true);
-  }, [sessions, activeSessionId, setActive, closeSession, createSession, createPanelSession, panelActiveSessionId, setPanelActiveSession, shortcuts, viewMode, bottomPanelOpen, toggleBottomPanel]);
+  }, [sessions, activeSessionId, setActive, closeSession, createDefaultSession, createPanelSession, createDefaultPanelSession, panelActiveSessionId, setPanelActiveSession, shortcuts, viewMode, bottomPanelOpen, toggleBottomPanel]);
 }

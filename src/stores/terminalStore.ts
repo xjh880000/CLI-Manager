@@ -8,6 +8,7 @@ import {
   subscribeSessions,
   terminalListSessions,
   loadLastTermSize,
+  checkPathsExist,
   type SessionMetaInfo,
 } from "../lib/api";
 import { toast } from "sonner";
@@ -37,6 +38,8 @@ interface TerminalStore {
   splits: Record<string, SplitState>;
   loaded: boolean;
   createSession: (projectId?: string, cwd?: string, title?: string, startupCmd?: string, envVars?: Record<string, string>, shell?: string) => Promise<string>;
+  /** 新建通用终端（不绑定项目），cwd 取设置里的「新终端默认目录」。 */
+  createDefaultSession: (title?: string) => Promise<string>;
   closeSession: (id: string) => Promise<void>;
   setActive: (id: string) => void;
   reorderSessions: (fromId: string, toId: string) => void;
@@ -52,6 +55,8 @@ interface TerminalStore {
   panelSessions: TerminalSession[];
   panelActiveSessionId: string | null;
   createPanelSession: (projectId?: string, cwd?: string, title?: string, startupCmd?: string, envVars?: Record<string, string>, shell?: string) => Promise<string>;
+  /** 底部面板新建通用终端，cwd 取设置里的「新终端默认目录」。 */
+  createDefaultPanelSession: (title?: string) => Promise<string>;
   closePanelSession: (id: string) => Promise<void>;
   setPanelActiveSession: (id: string) => void;
   restorePanelSessions: () => Promise<void>;
@@ -59,6 +64,31 @@ interface TerminalStore {
 
 /** initSessionSync 防止 StrictMode 双调�?*/
 let sessionSyncInited = false;
+
+// ===== 新建通用终端的默认目录 =====
+// 设置里配置了「新终端默认目录」时，新建的通用终端（不绑定项目的）落在该目录。
+// 目录不存在（被删除/改名）时回退到系统默认目录（用户主目录）并提示一次，
+// 避免 PTY spawn 因 cwd 不存在直接失败。同一失效路径每次会话只提示一次。
+const warnedMissingDefaultCwd = new Set<string>();
+async function resolveDefaultNewTerminalCwd(): Promise<string | undefined> {
+  const raw = useSettingsStore.getState().defaultNewTerminalCwd;
+  if (!raw || !raw.trim()) return undefined;
+  // 去掉从资源管理器复制路径时可能带上的首尾引号
+  const cleaned = raw.trim().replace(/^["']+|["']+$/g, "").trim();
+  if (!cleaned) return undefined;
+  try {
+    const [exists] = await checkPathsExist([cleaned]);
+    if (exists) return cleaned;
+  } catch (err) {
+    logWarn("[default-cwd] check path failed", { cleaned, err });
+  }
+  if (!warnedMissingDefaultCwd.has(cleaned)) {
+    warnedMissingDefaultCwd.add(cleaned);
+    toast.warning("新终端默认目录不存在，已回退到系统默认目录", { description: cleaned });
+    logWarn("[default-cwd] missing, fallback to system default", { cleaned });
+  }
+  return undefined;
+}
 
 // ===== 已删除会话墓碑（localStorage 持久化） =====
 // 用户在本端删除会话时立即�?session id + cwd 落盘。刷新时即使后端 PTY 尚未被杀�?
@@ -358,6 +388,11 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     }
 
     return sessionId;
+  },
+
+  createDefaultSession: async (title) => {
+    const cwd = await resolveDefaultNewTerminalCwd();
+    return get().createSession(undefined, cwd, title ?? "Terminal");
   },
 
   closeSession: async (id) => {
@@ -1046,6 +1081,11 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
     }
 
     return sessionId;
+  },
+
+  createDefaultPanelSession: async (title) => {
+    const cwd = await resolveDefaultNewTerminalCwd();
+    return get().createPanelSession(undefined, cwd, title ?? "Terminal");
   },
 
   closePanelSession: async (id) => {

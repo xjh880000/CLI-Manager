@@ -28,6 +28,9 @@ dist-ssr
 .claude/
 .worktrees/
 
+# Local scratch (temp debug scripts / captured data)
+_临时/
+
 # Tauri
 src-tauri/target/
 

@@ -1,6 +1,14 @@
 # Changelog
 ## [Unreleased]
 
+### 新增：新终端默认目录可配置（「+ 新建」不再固定落在用户主目录）
+
+- **问题**：「+ 新建」/ Ctrl+T / 命令面板创建的通用终端不传 cwd，固定落在系统默认目录（用户主目录，如 `C:\Users\xjh88`），设置里无任何入口可改
+- **新增**：设置 → 通用 → 终端与侧栏 → **「新终端默认目录」**（输入框 + 「浏览…」系统目录选择器 + 失焦校验路径存在性提示）
+- **行为**：留空 = 保持原行为（系统默认目录）；目录不存在时**自动回退到系统默认目录并提示一次**（不会因路径失效导致新建失败）
+- **覆盖入口**：主标签栏「+ 新建」、标签右键菜单、Ctrl+T、Ctrl+Shift+N 无项目兜底、命令面板"新建终端"、底部面板新建按钮
+- 涉及：`settingsStore.ts`（新字段 `defaultNewTerminalCwd`）、`terminalStore.ts`（`createDefaultSession` / `createDefaultPanelSession` + 路径解析/回退）、`GeneralSettingsPage.tsx`、`TerminalTabs.tsx`、`useKeyboardShortcuts.ts`、`CommandPalette.tsx`、`BottomTerminalPanel.tsx`
+
 ### 新增：Git 面板开关按钮（手机端此前无法重新打开）
 
 - **问题**：GitPanel 此前无条件常驻渲染，手机端成为覆盖浮层，一旦关掉/被盖住就没有任何重新打开的入口

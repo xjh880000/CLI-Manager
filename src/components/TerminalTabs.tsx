@@ -82,7 +82,7 @@ export function TerminalTabs() {
   // 手机端 Git 覆盖浮层关掉后无法重新打开）
   const gitPanelOpen = useGitStore((s) => s.isOpen);
   const toggleGitPanel = useGitStore((s) => s.togglePanel);
-  const { sessions, activeSessionId, sessionStatuses, splits, loaded, setActive, closeSession, createSession, reorderSessions, splitTerminal, unsplitTerminal } = useTerminalStore();
+  const { sessions, activeSessionId, sessionStatuses, splits, loaded, setActive, closeSession, createDefaultSession, reorderSessions, splitTerminal, unsplitTerminal } = useTerminalStore();
   const projects = useProjectStore((s) => s.projects);
   const externalTerminalMode = useSettingsStore((s) => s.externalTerminalMode);
   const fontSize = useSettingsStore((s) => s.fontSize);
@@ -134,7 +134,8 @@ export function TerminalTabs() {
       await openWindowsTerminal([{ title: "Terminal" }]);
       return;
     }
-    await createSession(undefined, undefined, "Terminal");
+    // cwd 取设置里的「新终端默认目录」（未配置 = 系统默认目录）
+    await createDefaultSession("Terminal");
   };
 
   useEffect(() => {

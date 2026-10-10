@@ -52,6 +52,7 @@ export function CommandPalette() {
   const fetchTemplates = useTemplateStore((s) => s.fetchTemplates);
   const sessions = useTerminalStore((s) => s.sessions);
   const createSession = useTerminalStore((s) => s.createSession);
+  const createDefaultSession = useTerminalStore((s) => s.createDefaultSession);
   const activeSessionId = useTerminalStore((s) => s.activeSessionId);
   const splits = useTerminalStore((s) => s.splits);
   const splitTerminal = useTerminalStore((s) => s.splitTerminal);
@@ -82,7 +83,7 @@ export function CommandPalette() {
         label: "新建终端",
         description: "打开新的终端标签",
         category: "操作",
-        action: () => createSession(undefined, undefined, "Terminal"),
+        action: () => createDefaultSession("Terminal"),
       });
     }
 
@@ -201,7 +202,7 @@ export function CommandPalette() {
     }
 
     return result;
-  }, [projects, templates, activeSessionId, splits, resolvedTheme, createSession, splitTerminal, unsplitTerminal, setTheme, viewMode]);
+  }, [projects, templates, activeSessionId, splits, resolvedTheme, createSession, createDefaultSession, splitTerminal, unsplitTerminal, setTheme, viewMode]);
 
   const filtered = useMemo(() => {
     if (!query.trim()) return items;

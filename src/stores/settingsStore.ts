@@ -24,6 +24,8 @@ interface Settings {
   fontSize: number;
   fontFamily: string;
   defaultShell: string;
+  /** 新建通用终端（「+ 新建」/ Ctrl+T / 命令面板）的默认目录；留空 = 系统默认（用户主目录）。 */
+  defaultNewTerminalCwd: string;
   sidebarWidth: number;
   historySidebarWidth: number;
   gitPanelWidth: number;
@@ -58,6 +60,7 @@ const DEFAULTS: Settings = {
   fontSize: 14,
   fontFamily: "Cascadia Code, Consolas, monospace",
   defaultShell: "powershell.exe",
+  defaultNewTerminalCwd: "",
   sidebarWidth: 280,
   historySidebarWidth: 300,
   gitPanelWidth: 500,
