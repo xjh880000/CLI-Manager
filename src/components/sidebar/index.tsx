@@ -19,6 +19,8 @@ import { SidebarHeader } from "./SidebarHeader";
 import { SidebarSearch } from "./SidebarSearch";
 import { ProjectTree } from "./ProjectTree";
 import { SidebarFooter } from "./SidebarFooter";
+import { RecentSessions } from "./RecentSessions";
+import { Clock, FolderTree, List, RefreshCw } from "../icons";
 
 interface SidebarProps {
   onOpenStats?: () => void;
@@ -56,6 +58,7 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
     reorderItems,
   } = useProjectStore();
   const createSession = useTerminalStore((s) => s.createSession);
+  const setActiveSession = useTerminalStore((s) => s.setActive);
   const createPanelSession = useTerminalStore((s) => s.createPanelSession);
   const sessions = useTerminalStore((s) => s.sessions);
   const sessionStatuses = useTerminalStore((s) => s.sessionStatuses);
@@ -99,9 +102,22 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
     | null
     | { kind: "project"; project: Project; x: number; y: number }
     | { kind: "group"; groupId: string; groupName: string; x: number; y: number }
+    | {
+        kind: "session";
+        session: HistorySessionView;
+        project?: Project;
+        surface: "recent" | "project";
+        x: number;
+        y: number;
+      }
   >(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
   const [renamingGroupId, setRenamingGroupId] = useState<string | null>(null);
+  // 同一条会话可能同时出现在「最近」「置顶」「项目树」多处：记录是在哪一处发起重命名的，
+  // 只让那一处渲染行内输入框，避免两个输入框抢焦点。
+  const [renamingSession, setRenamingSession] = useState<
+    { key: string; surface: "recent" | "project" } | null
+  >(null);
   const [newGroupParentId, setNewGroupParentId] = useState<string | null>(null);
   const [showSettings, setShowSettings] = useState(false);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -110,7 +126,12 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
   // —— 项目近期对话 ——
   const historySessions = useHistoryStore((s) => s.sessions);
   const historyLoading = useHistoryStore((s) => s.loadingSessions);
+  const refreshHistorySessions = useHistoryStore((s) => s.refreshSessions);
+  const updateSessionMeta = useHistoryStore((s) => s.updateMeta);
+  const openHistoryWorkspace = useHistoryStore((s) => s.openHistory);
+  const openHistorySession = useHistoryStore((s) => s.openSession);
   const sidebarSessionSource = useSettingsStore((s) => s.sidebarSessionSource);
+  const sidebarViewMode = useSettingsStore((s) => s.sidebarViewMode);
   // 折叠集合语义：默认空 = 所有项目都展开近期对话（默认显示 3 条）；
   // 用户手动折叠的项目加入集合并持久化。
   const [collapsedSessionProjectIds, setCollapsedSessionProjectIds] = useState<Set<string>>(
@@ -155,6 +176,47 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
       }
     })();
   }, [sessionLoadTriggered]);
+
+  // 近期对话自动刷新：应用常驻（终端管理器的典型用法）时，新开的会话必须能及时
+  // 出现在侧边栏，否则列表会冻结在应用启动那一刻（2026-10-28 用户反馈的核心问题）。
+  // 触发时机：20 秒轮询 + 窗口重新可见/聚焦；折叠态展开时另有一次立即刷新（见下方 effect）。
+  useEffect(() => {
+    if (!sessionLoadTriggered) return;
+    const REFRESH_INTERVAL_MS = 20_000;
+    let lastRefreshAt = 0;
+    const refreshIfVisible = () => {
+      if (document.hidden) return;
+      lastRefreshAt = Date.now();
+      void refreshHistorySessions();
+    };
+    const timer = window.setInterval(refreshIfVisible, REFRESH_INTERVAL_MS);
+    const onVisibilityChange = () => {
+      if (!document.hidden) refreshIfVisible();
+    };
+    const onWindowFocus = () => {
+      // 聚焦事件可能连续触发，5 秒内只刷新一次
+      if (Date.now() - lastRefreshAt < 5_000) return;
+      refreshIfVisible();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onWindowFocus);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onWindowFocus);
+    };
+  }, [sessionLoadTriggered, refreshHistorySessions]);
+
+  // 侧边栏从折叠态（图标条）展开时立即刷新一次：用户「展开后看不到新会话」的
+  // 第一现场就是这里，等 20 秒轮询太慢。
+  const prevSidebarCollapsedRef = useRef(sidebarCollapsed);
+  useEffect(() => {
+    const wasCollapsed = prevSidebarCollapsedRef.current;
+    prevSidebarCollapsedRef.current = sidebarCollapsed;
+    if (wasCollapsed && !sidebarCollapsed) {
+      void refreshHistorySessions();
+    }
+  }, [sidebarCollapsed, refreshHistorySessions]);
 
   const persistCollapsedSessionProjects = useCallback(
     (next: Set<string> | ((prev: Set<string>) => Set<string>)) => {
@@ -203,6 +265,47 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
     return map;
   }, [historySessions, projects, sidebarSessionSource]);
 
+  // —— 跨项目「最近」区 ——
+  // historyStore 的 sessions 会把 starred 排在最前；最近区必须严格按更新时间，
+  // 所以这里重新排序。置顶只在「置顶会话」块里单独展示，同时保留在最近列表里
+  // （与 DSH 默认行为一致，用图钉区分）。
+  const recentSessions = useMemo(() => {
+    const source = sidebarSessionSource;
+    return historySessions
+      .filter((session) => source === "all" || session.source === source)
+      .sort((a, b) => b.updated_at - a.updated_at);
+  }, [historySessions, sidebarSessionSource]);
+
+  const projectBySessionKey = useMemo(() => {
+    const map = new Map<string, Project>();
+    for (const project of projects) {
+      for (const session of projectSessionsByProject[project.id] ?? []) {
+        map.set(session.sessionKey, project);
+      }
+    }
+    return map;
+  }, [projects, projectSessionsByProject]);
+
+  const projectNameBySessionKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const [key, project] of projectBySessionKey) {
+      map.set(key, project.name);
+    }
+    return map;
+  }, [projectBySessionKey]);
+
+  // 当前终端里已经打开的历史会话（startupCmd 形如 `claude --resume <id>` /
+  // `codex resume <id>`）。用于给对应会话行加高亮和「终端已打开」状态点。
+  const activeHistorySessionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const session of sessions) {
+      const cmd = session.startupCmd ?? "";
+      const match = cmd.match(/(?:claude\s+--resume|codex\s+resume)\s+([A-Za-z0-9_-]+)/i);
+      if (match) ids.add(match[1]);
+    }
+    return ids;
+  }, [sessions]);
+
   const sessionLoadingByProject = useMemo(() => {
     const map: Record<string, boolean> = {};
     for (const project of projects) {
@@ -231,6 +334,9 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
   // - 近两天无会话的项目：默认折叠，点击后记入「展开」集合
   const toggleProjectSessions = useCallback(
     (projectId: string) => {
+      // 展开/收起项目对话时顺带拉一次最新会话：刚聊完的新会话能立刻出现，
+      // 而不是等下一轮 20 秒轮询。
+      void refreshHistorySessions();
       const isRecent = recentProjectIds.has(projectId);
       if (isRecent) {
         persistCollapsedSessionProjects((prev) => {
@@ -248,7 +354,42 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
         });
       }
     },
-    [recentProjectIds, persistCollapsedSessionProjects, persistExpandedSessionProjects]
+    [
+      recentProjectIds,
+      persistCollapsedSessionProjects,
+      persistExpandedSessionProjects,
+      refreshHistorySessions,
+    ]
+  );
+
+  // 移动端：打开会话后自动收起侧边栏，回全屏终端。
+  const collapseSidebarOnMobile = useCallback(() => {
+    if (typeof window !== "undefined" && window.innerWidth <= 768) {
+      setSidebarCollapsed(true);
+      setSidebarWidth(SIDEBAR_COLLAPSED_WIDTH);
+      liveSidebarWidthRef.current = SIDEBAR_COLLAPSED_WIDTH;
+    }
+  }, []);
+
+  const buildResumeCommand = useCallback((session: HistorySessionView) => {
+    return session.source === "codex"
+      ? `codex resume ${session.session_id}`
+      : `claude --resume ${session.session_id}`;
+  }, []);
+
+  // 该会话是否已经有终端开着：有就切过去，避免连点几次开出一排重复终端。
+  const focusExistingSessionTerminal = useCallback(
+    (session: HistorySessionView): boolean => {
+      const existing = sessions.find((item) =>
+        item.startupCmd?.includes(session.session_id)
+      );
+      if (!existing) return false;
+      setActiveSession(existing.id);
+      toast.success("已切换到该会话的终端");
+      collapseSidebarOnMobile();
+      return true;
+    },
+    [collapseSidebarOnMobile, sessions, setActiveSession]
   );
 
   // 点击侧边栏历史会话：在项目目录打开对应 CLI 终端，并自动 resume 到该会话历史
@@ -257,10 +398,8 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
     (project: Project, session: HistorySessionView) => {
       void (async () => {
         try {
-          const resumeCmd =
-            session.source === "codex"
-              ? `codex resume ${session.session_id}`
-              : `claude --resume ${session.session_id}`;
+          if (focusExistingSessionTerminal(session)) return;
+          const resumeCmd = buildResumeCommand(session);
           const title = `${project.name} · ${session.source === "codex" ? "Codex" : "Claude"}`;
           let envVars: Record<string, string> | undefined;
           try {
@@ -274,20 +413,122 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
           const shell = project.shell && project.shell !== "powershell" ? project.shell : undefined;
           await createSession(project.id, project.path, title, resumeCmd, envVars, shell);
           toast.success("已打开会话，正在恢复历史…");
-          // 移动端：打开会话后自动收起侧边栏，回全屏终端
-          // （此处 collapseSidebar 尚未声明，直接内联收起逻辑）
-          if (typeof window !== "undefined" && window.innerWidth <= 768) {
-            setSidebarCollapsed(true);
-            setSidebarWidth(SIDEBAR_COLLAPSED_WIDTH);
-            liveSidebarWidthRef.current = SIDEBAR_COLLAPSED_WIDTH;
-          }
+          collapseSidebarOnMobile();
         } catch (err) {
           toast.error("打开会话失败", { description: String(err) });
         }
       })();
     },
-    [createSession]
+    [buildResumeCommand, collapseSidebarOnMobile, createSession, focusExistingSessionTerminal]
   );
+
+  // 最近区里可能出现「项目已被删除 / 路径对不上」的会话：没有项目可挂时，
+  // 直接用会话自带的 cwd 打开终端，避免这一整类会话点了没反应。
+  const handleOpenSessionWithoutProject = useCallback(
+    (session: HistorySessionView) => {
+      void (async () => {
+        try {
+          if (focusExistingSessionTerminal(session)) return;
+          const resumeCmd = buildResumeCommand(session);
+          const folder = session.cwd?.split(/[\\/]/).filter(Boolean).pop();
+          const title = `${folder || "未分组"} · ${
+            session.source === "codex" ? "Codex" : "Claude"
+          }`;
+          await createSession(undefined, session.cwd ?? undefined, title, resumeCmd);
+          toast.success("已打开会话，正在恢复历史…");
+          collapseSidebarOnMobile();
+        } catch (err) {
+          toast.error("打开会话失败", { description: String(err) });
+        }
+      })();
+    },
+    [buildResumeCommand, collapseSidebarOnMobile, createSession, focusExistingSessionTerminal]
+  );
+
+  const handleOpenRecentSession = useCallback(
+    (session: HistorySessionView) => {
+      const project = projectBySessionKey.get(session.sessionKey);
+      if (project) handleOpenSession(project, session);
+      else handleOpenSessionWithoutProject(session);
+    },
+    [handleOpenSession, handleOpenSessionWithoutProject, projectBySessionKey]
+  );
+
+  const handleContextMenuSession = useCallback(
+    (
+      e: ReactMouseEvent,
+      project: Project | undefined,
+      session: HistorySessionView,
+      surface: "recent" | "project"
+    ) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setContextMenu({ kind: "session", session, project, surface, x: e.clientX, y: e.clientY });
+    },
+    []
+  );
+
+  const handleToggleSessionPin = useCallback(
+    (session: HistorySessionView) => {
+      void (async () => {
+        try {
+          await updateSessionMeta(session.sessionKey, { starred: !session.starred });
+          toast.success(session.starred ? "已取消置顶" : "已置顶会话");
+        } catch (err) {
+          toast.error("置顶失败", { description: String(err) });
+        }
+      })();
+    },
+    [updateSessionMeta]
+  );
+
+  const handleRenameSessionConfirm = useCallback(
+    (session: HistorySessionView, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) {
+        setRenamingSession(null);
+        return;
+      }
+      void (async () => {
+        try {
+          await updateSessionMeta(session.sessionKey, { alias: trimmed });
+          setRenamingSession(null);
+          toast.success("会话已重命名");
+        } catch (err) {
+          toast.error("重命名失败", { description: String(err) });
+        }
+      })();
+    },
+    [updateSessionMeta]
+  );
+
+  const handleRenameSessionCancel = useCallback(() => {
+    setRenamingSession(null);
+  }, []);
+
+  const handleOpenSessionInHistory = useCallback(
+    (session: HistorySessionView) => {
+      void (async () => {
+        try {
+          await openHistoryWorkspace();
+          await openHistorySession(session.sessionKey);
+          collapseSidebarOnMobile();
+        } catch (err) {
+          toast.error("打开历史失败", { description: String(err) });
+        }
+      })();
+    },
+    [collapseSidebarOnMobile, openHistorySession, openHistoryWorkspace]
+  );
+
+  const handleCopySessionId = useCallback(async (session: HistorySessionView) => {
+    try {
+      await navigator.clipboard.writeText(session.session_id);
+      toast.success("已复制会话 ID");
+    } catch {
+      toast.error("复制失败");
+    }
+  }, []);
 
   const handleChangeSessionSource = useCallback(
     (source: "all" | HistorySource) => {
@@ -749,6 +990,12 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
     : [];
   const selectedProjects = projects.filter((p) => selectedProjectIds.has(p.id));
 
+  // 重命名输入框只渲染在发起右键的那一处（最近 / 项目树）。
+  const recentRenamingSessionKey =
+    renamingSession?.surface === "recent" ? renamingSession.key : null;
+  const projectRenamingSessionKey =
+    renamingSession?.surface === "project" ? renamingSession.key : null;
+
   const treeActions = useMemo<TreeActions>(
     () => ({
       selectedId,
@@ -786,6 +1033,11 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
       onToggleProjectSessions: toggleProjectSessions,
       onOpenSession: handleOpenSession,
       onChangeSessionSource: handleChangeSessionSource,
+      activeSessionIds: activeHistorySessionIds,
+      onContextMenuSession: handleContextMenuSession,
+      renamingSessionKey: projectRenamingSessionKey,
+      onRenameSessionConfirm: handleRenameSessionConfirm,
+      onRenameSessionCancel: handleRenameSessionCancel,
     }),
     [
       selectedId,
@@ -820,6 +1072,11 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
       toggleProjectSessions,
       handleOpenSession,
       handleChangeSessionSource,
+      activeHistorySessionIds,
+      handleContextMenuSession,
+      projectRenamingSessionKey,
+      handleRenameSessionConfirm,
+      handleRenameSessionCancel,
     ]
   );
 
@@ -869,6 +1126,11 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
   const menuX = contextMenu ? Math.min(contextMenu.x, window.innerWidth - 200) : 0;
   const menuY = contextMenu ? Math.min(contextMenu.y, window.innerHeight - 220) : 0;
 
+  // 折叠态（60px 图标栏）不渲染视图栏和最近列表；紧凑模式下侧栏始终展开。
+  const isSidebarCollapsed = compactMode ? false : sidebarCollapsed;
+  // 「仅最近」时收起工作区树，但侧栏折叠后仍要保留图标栏，避免 60px 空条。
+  const showWorkspaceTree = isSidebarCollapsed || sidebarViewMode !== "recent";
+
   return (
     <>
     <aside
@@ -916,6 +1178,70 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
       </div>
 
       <div className="min-h-0 flex-1 flex flex-col overflow-hidden">
+        {!isSidebarCollapsed && (
+          <div className="ui-sidebar-viewbar" role="group" aria-label="侧边栏视图">
+            {([
+              { id: "dual", label: "双视图", Icon: List },
+              { id: "recent", label: "仅最近", Icon: Clock },
+              { id: "workspace", label: "仅工作区", Icon: FolderTree },
+            ] as const).map(({ id, label, Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className="ui-sidebar-viewbar-btn ui-focus-ring"
+                data-active={sidebarViewMode === id ? "true" : "false"}
+                title={label}
+                aria-label={label}
+                aria-pressed={sidebarViewMode === id}
+                onClick={() => {
+                  if (sidebarViewMode !== id) void updateSetting("sidebarViewMode", id);
+                }}
+              >
+                <Icon size={13} strokeWidth={1.7} />
+                <span>{label}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              className="ui-sidebar-viewbar-refresh ui-focus-ring"
+              title="刷新会话列表"
+              aria-label="刷新会话列表"
+              onClick={() => {
+                void refreshHistorySessions();
+              }}
+            >
+              <RefreshCw size={13} strokeWidth={1.7} />
+            </button>
+          </div>
+        )}
+
+        {!isSidebarCollapsed && sidebarViewMode !== "workspace" && (
+          <div className={`ui-sidebar-recent${sidebarViewMode === "recent" ? " is-full" : ""}`}>
+            <RecentSessions
+              sessions={recentSessions}
+              projectNameBySessionKey={projectNameBySessionKey}
+              activeSessionIds={activeHistorySessionIds}
+              searchQuery={searchQuery}
+              source={sidebarSessionSource}
+              loading={historyLoading}
+              density={sidebarDensity}
+              onOpenSession={handleOpenRecentSession}
+              onContextMenuSession={(e, session) => {
+                handleContextMenuSession(
+                  e,
+                  projectBySessionKey.get(session.sessionKey),
+                  session,
+                  "recent"
+                );
+              }}
+              renamingSessionKey={recentRenamingSessionKey}
+              onRenameConfirm={handleRenameSessionConfirm}
+              onRenameCancel={handleRenameSessionCancel}
+            />
+          </div>
+        )}
+
+        {showWorkspaceTree && (
         <TreeContext.Provider value={treeActions}>
           <ProjectTree
             tree={tree}
@@ -937,6 +1263,7 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
             }}
           />
         </TreeContext.Provider>
+        )}
       </div>
 
       <div className="ui-sidebar-footer">
@@ -1078,6 +1405,63 @@ export function Sidebar({ onOpenStats, compactMode = false }: SidebarProps) {
                   }}
                 >
                   删除目录
+                </button>
+              </>
+            )}
+            {contextMenu.kind === "session" && (
+              <>
+                <button
+                  className="context-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    handleOpenRecentSession(contextMenu.session);
+                    setContextMenu(null);
+                  }}
+                >
+                  打开终端
+                </button>
+                <button
+                  className="context-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    handleToggleSessionPin(contextMenu.session);
+                    setContextMenu(null);
+                  }}
+                >
+                  {contextMenu.session.starred ? "取消置顶" : "置顶会话"}
+                </button>
+                <button
+                  className="context-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    setRenamingSession({
+                      key: contextMenu.session.sessionKey,
+                      surface: contextMenu.surface,
+                    });
+                    setContextMenu(null);
+                  }}
+                >
+                  重命名
+                </button>
+                <button
+                  className="context-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    handleOpenSessionInHistory(contextMenu.session);
+                    setContextMenu(null);
+                  }}
+                >
+                  在历史中打开
+                </button>
+                <button
+                  className="context-menu-item"
+                  role="menuitem"
+                  onClick={() => {
+                    void handleCopySessionId(contextMenu.session);
+                    setContextMenu(null);
+                  }}
+                >
+                  复制会话 ID
                 </button>
               </>
             )}

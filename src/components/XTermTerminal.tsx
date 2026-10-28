@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { terminalWrite, terminalResize, onPtyOutput, saveLastTermSize, isTauri } from "../lib/api";
+import { applyImeCompositionFix } from "../lib/imeCompositionFix";
 import { getTerminalTheme, getTerminalBackground } from "../lib/terminalThemes";
 import { useCommandHistoryStore } from "../stores/commandHistoryStore";
 import { useTerminalStore } from "../stores/terminalStore";
@@ -22,6 +23,23 @@ interface Props {
 
 export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontFamily = "Cascadia Code, Consolas, monospace", resolvedTheme = "dark", terminalThemeName = "auto", lightThemePalette = "warm-paper", darkThemePalette = "night-indigo" }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // ===== 尺寸控制权（owner） =====
+  // 一个 PTY 进程只有一个宽度：谁改了，所有端都得跟着变。所以只有「创建这个终端的端」
+  // 有权按自己屏幕改宽度；另一端必须"照抄"列数，绝不反向写 PTY —— 否则桌面端正在看的
+  // Claude Code 会被手机宽度重画，而桌面画面仍按宽列渲染 → 满屏叠字且永不自愈（实测）。
+  const myEnd = isTauri() ? "desktop" : "web";
+  const owner = useTerminalStore(
+    (state) =>
+      state.sessions.find((x) => x.id === sessionId)?.owner ??
+      state.panelSessions.find((x) => x.id === sessionId)?.owner
+  );
+  const follower = !!owner && owner !== myEnd;
+  const followerRef = useRef(follower);
+  followerRef.current = follower;
+  /** 后端广播的进程真实尺寸：follower 端把 xterm 调成这个尺寸（不改 PTY）。 */
+  const procSize = useTerminalStore((state) => state.sessionSizes[sessionId]);
+  const takeOverSession = useTerminalStore((state) => state.takeOverSession);
   const terminalRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const inputBuffer = useRef("");
@@ -61,6 +79,9 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     const fitAddon = fitAddonRef.current;
     const terminal = terminalRef.current;
     if (!container || !fitAddon || !terminal) return;
+    // follower 端不 fit：fit 会按手机屏幕算列数，一旦写进 PTY 就把对方画面改坏。
+    // 它只需要把 xterm 调成进程真实尺寸（见下方 procSize effect）。
+    if (followerRef.current) return;
     const w = container.offsetWidth;
     const h = container.offsetHeight;
     // cellWidth 未就绪（canvas 首帧未渲染，display:none 挂载 / 字体未加载）：
@@ -154,6 +175,25 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     }
   }, [resolvedTheme, terminalThemeName, lightThemePalette, darkThemePalette]);
 
+  // follower 端：把 xterm 调成进程真实尺寸（照抄），不改 PTY。
+  // 屏幕比进程窄时内容横向可滚动（不缩放字体，避免文字小到看不清）。
+  useEffect(() => {
+    if (!follower || !procSize) return;
+    const term = terminalRef.current;
+    if (!term) return;
+    try {
+      term.resize(procSize.cols, procSize.rows);
+    } catch {
+      /* xterm 尚未就绪，等下一次广播 */
+    }
+  }, [follower, procSize]);
+
+  // 接管 / 被接管后重新排版：变成 owner 时按本机屏幕 fit 一次；变成 follower 时照抄尺寸。
+  useEffect(() => {
+    if (follower) return;
+    scheduleFit(true);
+  }, [follower]);
+
   // Refit terminal when tab becomes active
   useEffect(() => {
     isActiveRef.current = isActive;
@@ -185,6 +225,9 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     const fitAddon = new FitAddon();
     terminal.loadAddon(fitAddon);
     terminal.open(containerRef.current);
+    // 输入法组合跟随光标修复：AI 生成时终端不停重绘会把组合文字/候选窗拽着满屏跳。
+    // 锚定「最后稳定停留 ≥800ms 的光标格」+ 一次组合只定位一次（详见 lib/imeCompositionFix.ts）
+    applyImeCompositionFix(terminal);
 
     // 注意：minimumContrastRatio 仅 Canvas 渲染器支持，WebGL 不支持
     // 因此不使用 WebGL Addon，改用默认 Canvas 渲染器以保证文字始终可读
@@ -322,6 +365,8 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
 
     // Sync resize to PTY
     terminal.onResize(({ cols, rows }) => {
+      // follower 端：画面尺寸是"照抄"来的，绝不能反向写 PTY（会把 owner 端画面改坏）
+      if (followerRef.current) return;
       // cellWidth 未就绪（canvas 首帧未渲染）期间 fit 算出的 cols 不可信：
       // 一律拦截不写 PTY（写进去就是每词一行）。等 onRender 首帧后再放行。
       if (!cellReadyRef.current) {
@@ -417,6 +462,8 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     });
 
     const textarea = containerRef.current.querySelector(".xterm-helper-textarea") as HTMLTextAreaElement | null;
+    // 手机软键盘的回车键显示成「发送」而不是换行图标（只是一点提示，不影响按键行为）
+    textarea?.setAttribute("enterkeyhint", "send");
 
     const onCompositionStart = () => {
       isComposingRef.current = true;
@@ -523,6 +570,7 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     let forceResizeAttempts = 0;
     const tryForceResize = () => {
       if (disposed) return;
+      if (followerRef.current) return;
       try {
         const cw = containerRef.current?.offsetWidth ?? 0;
         const ch = containerRef.current?.offsetHeight ?? 0;
@@ -549,7 +597,7 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
     const t3 = window.setTimeout(tryForceResize, 1200);
 
     // Initial resize sync（仅当容器可见且算出合理尺寸；极端值说明时机不对，跳过由重试处理）
-    const dims = fitAddon.proposeDimensions();
+    const dims = followerRef.current ? null : fitAddon.proposeDimensions();
     if (dims && dims.cols >= 10 && dims.rows >= 2) {
       const cw = containerRef.current?.offsetWidth ?? 0;
       if (!(cw > 200 && dims.cols < Math.floor(cw / 18))) {
@@ -591,10 +639,29 @@ export function XTermTerminal({ sessionId, isActive = true, fontSize = 14, fontF
   }, [sessionId, fontSize, fontFamily]);
 
   return (
-    <div
-      ref={containerRef}
-      className="w-full h-full"
-      style={{ backgroundColor: getTerminalBackground(terminalThemeName, resolvedTheme, lightThemePalette, darkThemePalette) }}
-    />
+    <div className="relative w-full h-full">
+      <div
+        ref={containerRef}
+        className={`w-full h-full ui-term-viewport${follower ? " ui-term-follower" : ""}`}
+        style={{ backgroundColor: getTerminalBackground(terminalThemeName, resolvedTheme, lightThemePalette, darkThemePalette) }}
+      />
+      {follower && (
+        <div className="ui-term-owner-bar">
+          <span>
+            尺寸由{owner === "web" ? "网页端" : "桌面端"}控制 · 本端只同步内容
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              void takeOverSession(sessionId)
+                .then(() => toast.success("已接管，终端将按本机屏幕重新排版"))
+                .catch((err) => toast.error("接管失败", { description: String(err) }));
+            }}
+          >
+            按我的屏幕显示
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

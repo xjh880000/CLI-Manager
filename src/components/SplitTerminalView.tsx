@@ -1,5 +1,7 @@
-import { useRef, useCallback } from "react";
+import { useRef, useCallback, useEffect, useState } from "react";
 import { XTermTerminal } from "./XTermTerminal";
+import { LiveConversation, extractConversationRef, isNarrowScreen } from "./LiveConversation";
+import { isTauri } from "../lib/api";
 import { useTerminalStore, type SplitState } from "../stores/terminalStore";
 import type { LightThemePalette, DarkThemePalette } from "../stores/settingsStore";
 
@@ -28,6 +30,28 @@ export function SplitTerminalView({
 }: Props) {
   const setSplitRatio = useTerminalStore((s) => s.setSplitRatio);
   const containerRef = useRef<HTMLDivElement>(null);
+
+  // 「对话 / 终端」两种视图：
+  // - 终端：xterm 直连 PTY，能看到完整的 TUI 与 ANSI 界面；
+  // - 对话：读 Claude Code / Codex 的记录文件（.jsonl）按本机屏幕重排，
+  //   手机上也不会被 120 列的桌面宽度挤成一条缝（输入照样写进同一个 PTY）。
+  // 默认策略：只有「这个终端是另一端创建的」+「窄屏」+「能认出是哪条会话」时才默认对话视图。
+  const session = useTerminalStore((s) => s.sessions.find((x) => x.id === sessionId));
+  const conversation = extractConversationRef(session?.startupCmd);
+  const follower =
+    !!session?.owner && session.owner !== (isTauri() ? "desktop" : "web");
+  const [mode, setMode] = useState<"chat" | "term">("term");
+  const [userPickedMode, setUserPickedMode] = useState(false);
+
+  useEffect(() => {
+    if (userPickedMode) return;
+    if (follower && conversation && isNarrowScreen()) setMode("chat");
+  }, [follower, conversation?.id, userPickedMode]);
+
+  const toggleMode = useCallback(() => {
+    setUserPickedMode(true);
+    setMode((m) => (m === "chat" ? "term" : "chat"));
+  }, []);
 
   const handleDragStart = useCallback(
     (e: React.MouseEvent) => {
@@ -90,17 +114,34 @@ export function SplitTerminalView({
   }
 
   if (!split) {
+    if (conversation && mode === "chat") {
+      return (
+        <div className="relative w-full h-full min-h-0">
+          <LiveConversation sessionId={sessionId} conversation={conversation} />
+          <button type="button" className="ui-view-toggle" onClick={toggleMode}>
+            终端
+          </button>
+        </div>
+      );
+    }
     return (
-      <XTermTerminal
-        sessionId={sessionId}
-        isActive={isActive}
-        fontSize={fontSize}
-        fontFamily={fontFamily}
-        resolvedTheme={resolvedTheme}
-        terminalThemeName={terminalThemeName}
-        lightThemePalette={lightThemePalette}
-        darkThemePalette={darkThemePalette}
-      />
+      <div className="relative w-full h-full min-h-0">
+        <XTermTerminal
+          sessionId={sessionId}
+          isActive={isActive}
+          fontSize={fontSize}
+          fontFamily={fontFamily}
+          resolvedTheme={resolvedTheme}
+          terminalThemeName={terminalThemeName}
+          lightThemePalette={lightThemePalette}
+          darkThemePalette={darkThemePalette}
+        />
+        {conversation && (
+          <button type="button" className="ui-view-toggle" onClick={toggleMode}>
+            对话
+          </button>
+        )}
+      </div>
     );
   }
 

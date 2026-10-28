@@ -147,6 +147,8 @@ export function HistoryWorkspace() {
 
   const filteredSessions = useMemo(() => {
     return sessions.filter((item) => {
+      // store 里现在是全量来源（侧边栏要用），历史工作区在这里按来源筛选。
+      if (sourceFilter !== "all" && item.source !== sourceFilter) return false;
       if (!normalizedGlobal) return true;
       const title = item.displayTitle.toLowerCase();
       const project = item.project_key.toLowerCase();
@@ -157,7 +159,7 @@ export function HistoryWorkspace() {
         tags.includes(normalizedGlobal)
       );
     });
-  }, [sessions, normalizedGlobal]);
+  }, [sessions, normalizedGlobal, sourceFilter]);
 
   useEffect(() => {
     setVisibleSessionCount(Math.min(SESSION_PAGE_SIZE, filteredSessions.length));

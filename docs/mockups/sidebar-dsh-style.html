@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>CLI-Manager 侧边栏 · 复刻 DSH 双视图</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --page: #e9e6df;
+    --side: #f4f5f7;
+    --surface: #fffdf8;
+    --surface-2: #eceef1;
+    --line: #e2e2e0;
+    --line-strong: #d3d4d2;
+    --text: #2e3336;
+    --text-2: #4b5156;
+    --muted: #8a8f93;
+    --accent: #c46a2d;
+    --accent-soft: #f6e8dd;
+    --green: #2f8f62;
+    --green-soft: #e3f1e9;
+    --blue: #3b7ee0;
+    --blue-soft: #e6eefb;
+    --orange: #b8842a;
+    --white: #ffffff;
+  }
+  body {
+    background: var(--page);
+    color: var(--text);
+    font-family: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    padding: 26px 30px 22px;
+    width: 1180px;
+  }
+  .page-title { font-size: 19px; font-weight: 700; letter-spacing: .2px; }
+  .page-sub { margin-top: 6px; font-size: 12px; color: var(--text-2); line-height: 1.65; }
+  .page-sub b { color: var(--text); }
+  .layout { display: flex; gap: 24px; margin-top: 18px; align-items: flex-start; }
+
+  /* ============ 侧边栏本体 ============ */
+  .sidebar {
+    width: 344px; flex: none; height: 1010px;
+    background: var(--side); border: 1px solid var(--line-strong);
+    border-radius: 16px; box-shadow: 0 14px 34px rgba(70, 62, 48, .12);
+    display: flex; flex-direction: column; overflow: hidden; position: relative;
+  }
+  .side-head {
+    display: flex; align-items: center; gap: 8px;
+    padding: 13px 12px 9px;
+  }
+  .logo {
+    width: 24px; height: 24px; border-radius: 7px; flex: none;
+    background: linear-gradient(145deg, #2e3336, #4b5156);
+    color: #fffdf8; font-size: 8px; font-weight: 800; letter-spacing: .4px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .app-name { font-size: 13px; font-weight: 700; letter-spacing: .3px; flex: 1; }
+  .head-btn {
+    width: 24px; height: 24px; border-radius: 6px; border: 1px solid transparent;
+    background: transparent; color: var(--muted); font-size: 13px; line-height: 1;
+    display: inline-flex; align-items: center; justify-content: center;
+  }
+  .search-row {
+    margin: 0 12px 8px; height: 31px; border-radius: 9px;
+    background: var(--white); border: 1px solid var(--line);
+    display: flex; align-items: center; gap: 6px; padding: 0 9px;
+    font-size: 11px; color: var(--muted);
+  }
+  .search-row .mag { font-size: 12px; color: var(--muted); }
+  .search-row kbd {
+    margin-left: auto; font-family: inherit; font-size: 9px; color: var(--muted);
+    border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+    padding: 1px 4px; background: var(--surface-2);
+  }
+  .chips { display: flex; gap: 6px; padding: 0 12px 10px; }
+  .chip {
+    font-size: 10px; color: var(--text-2); background: var(--white);
+    border: 1px solid var(--line); border-radius: 7px; padding: 4px 7px;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .chip.ghost { background: transparent; border-style: dashed; color: var(--muted); }
+  .chip .caret { font-size: 8px; color: var(--muted); }
+
+  .section-head {
+    display: flex; align-items: center; gap: 6px;
+    padding: 5px 12px 4px; margin-top: 2px;
+  }
+  .sec-title { font-size: 12px; font-weight: 700; letter-spacing: .3px; }
+  .sec-count { font-size: 10px; color: var(--muted); }
+  .sec-actions { margin-left: auto; display: flex; gap: 1px; }
+  .sec-actions button {
+    width: 22px; height: 22px; border: 0; background: transparent; border-radius: 6px;
+    color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .subhead {
+    display: flex; align-items: center; gap: 5px;
+    padding: 2px 12px 5px; font-size: 11px; font-weight: 600; color: var(--text-2);
+  }
+  .subhead .muted { margin-left: auto; font-weight: 400; font-size: 9px; color: var(--muted); }
+  .chev { font-size: 9px; color: var(--muted); width: 10px; text-align: center; }
+
+  .scroll { flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+
+  /* 置顶 */
+  .pinned { margin: 0 6px 4px; border-radius: 10px; background: rgba(255,253,248,.62); border: 1px solid var(--line); }
+  .pinned-head {
+    display: flex; align-items: center; gap: 6px; padding: 6px 8px 5px;
+    font-size: 11px; font-weight: 600; color: var(--text-2);
+  }
+  .pinned-head .count {
+    font-size: 9px; font-weight: 600; color: var(--accent);
+    background: var(--accent-soft); border-radius: 999px; padding: 1px 6px;
+  }
+  .pin-ico { color: var(--accent); display: inline-flex; }
+  .pinned-body { padding: 0 4px 4px; }
+
+  /* 会话行 */
+  .srow {
+    display: flex; align-items: center; gap: 5px;
+    height: 25px; padding: 0 6px; border-radius: 6px;
+    font-size: 11.5px; color: var(--text-2); position: relative;
+  }
+  .srow.active {
+    background: var(--white); border: 1px solid var(--line-strong);
+    box-shadow: 0 1px 2px rgba(60,50,35,.05);
+  }
+  .srow.active::before {
+    content: ""; position: absolute; left: -1px; top: 5px; bottom: 5px;
+    width: 2px; border-radius: 2px; background: var(--accent);
+  }
+  .srow.hover { background: rgba(255,253,248,.9); }
+  .src {
+    flex: none; width: 13px; height: 13px; border-radius: 3px;
+    background: var(--surface-2); color: var(--text-2);
+    font-size: 8px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .src.x { background: #ece7f6; color: #6b5aa8; }
+  .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; }
+  .dot.g { background: var(--green); box-shadow: 0 0 0 2px rgba(47,143,98,.14); }
+  .dot.b { background: var(--blue); }
+  .dot.o { background: var(--orange); }
+  .flag { flex: none; color: var(--blue); line-height: 1; display: inline-flex; }
+  .pin-glyph { flex: none; color: var(--muted); line-height: 1; opacity: .8; display: inline-flex; }
+  .stitle { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ptag {
+    flex: none; max-width: 78px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    font-size: 9px; color: var(--muted); background: var(--surface-2);
+    border-radius: 4px; padding: 1px 4px;
+  }
+  .stime { flex: none; font-size: 9px; color: var(--muted); min-width: 30px; text-align: right; }
+  .srow.active .stime { color: var(--accent); font-weight: 600; }
+  .srow.active .stitle { color: var(--text); font-weight: 600; }
+  .more-line {
+    margin: 2px 0 4px 20px; font-size: 9.5px; color: var(--muted);
+    display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px;
+  }
+  .divider { height: 1px; background: var(--line); margin: 6px 12px 5px; }
+
+  /* 工作区树 */
+  .tree { padding: 0 6px; }
+  .proj {
+    display: flex; align-items: center; gap: 5px;
+    height: 27px; padding: 0 7px; border-radius: 7px;
+    font-size: 12px; font-weight: 600; color: var(--text);
+  }
+  .proj.sel { background: var(--white); border: 1px solid var(--line-strong); }
+  .proj .folder { font-size: 11px; color: var(--muted); }
+  .proj .pname { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .proj .pcount { font-size: 9px; color: var(--muted); font-weight: 500; }
+  .proj .run { width: 6px; height: 6px; border-radius: 50%; background: var(--green); box-shadow: 0 0 0 2px rgba(47,143,98,.14); }
+  .proj .warn { width: 12px; height: 12px; border-radius: 50%; background: var(--accent-soft); color: var(--orange); font-size: 9px; font-weight: 800; display: inline-flex; align-items: center; justify-content: center; }
+  .proj .pact { display: flex; gap: 4px; color: var(--muted); font-size: 10px; opacity: .8; }
+  .indent { padding-left: 18px; }
+  .group-row {
+    display: flex; align-items: center; gap: 5px;
+    height: 25px; padding: 0 7px; font-size: 10.5px; font-weight: 600;
+    color: var(--muted); letter-spacing: .2px;
+  }
+  .group-row .gcount { margin-left: auto; font-size: 9px; font-weight: 500; }
+  .gbox { border-left: 1px dashed var(--line-strong); margin-left: 12px; padding-left: 2px; }
+
+  /* 侧边栏底部 */
+  .side-foot {
+    border-top: 1px solid var(--line); padding: 7px 10px;
+    display: flex; align-items: center; gap: 4px; background: rgba(255,255,255,.35);
+  }
+  .foot-btn {
+    height: 24px; border: 1px solid transparent; background: transparent; border-radius: 6px;
+    color: var(--muted); font-size: 11px; padding: 0 6px;
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .foot-btn.on { background: var(--white); border-color: var(--line); color: var(--text-2); }
+  .foot-spacer { flex: 1; }
+  .ver { font-size: 9px; color: var(--muted); }
+
+  /* 编号徽标 */
+  .mark {
+    position: absolute; right: 3px; top: 50%; transform: translateY(-50%);
+    width: 15px; height: 15px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 9px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 5px rgba(196,106,45,.35);
+  }
+  .mark.left { right: auto; left: -7px; }
+  .mark.sec { position: static; transform: none; margin-left: 4px; }
+
+  /* ============ 右侧说明 ============ */
+  .notes { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  .card {
+    background: rgba(255,253,248,.72); border: 1px solid var(--line-strong);
+    border-radius: 13px; padding: 13px 15px 14px;
+    box-shadow: 0 6px 18px rgba(80,70,52,.06);
+  }
+  .card h2 { font-size: 13px; font-weight: 700; margin-bottom: 7px; letter-spacing: .2px; }
+  .card h2 .tag {
+    font-size: 9px; font-weight: 700; color: var(--accent); background: var(--accent-soft);
+    border-radius: 999px; padding: 2px 7px; margin-left: 6px; vertical-align: 1px;
+  }
+  .lead { font-size: 11.5px; line-height: 1.75; color: var(--text-2); }
+  .lead b { color: var(--text); }
+  .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; margin-top: 9px; }
+  .legend .item { display: flex; gap: 7px; font-size: 10.5px; line-height: 1.55; color: var(--text-2); }
+  .legend .n {
+    flex: none; width: 15px; height: 15px; border-radius: 50%; margin-top: 1px;
+    background: var(--accent); color: #fff; font-size: 9px; font-weight: 700;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .legend b { color: var(--text); }
+
+  table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 9.5px; font-weight: 700; color: var(--muted); letter-spacing: .3px; background: rgba(236,238,241,.55); }
+  td { font-size: 10.5px; color: var(--text-2); line-height: 1.5; }
+  td b { color: var(--text); }
+  .p1, .p2, .p3 {
+    display: inline-block; font-size: 9px; font-weight: 700; border-radius: 999px; padding: 1px 6px; white-space: nowrap;
+  }
+  .p1 { background: var(--green-soft); color: var(--green); }
+  .p2 { background: var(--accent-soft); color: var(--accent); }
+  .p3 { background: var(--blue-soft); color: var(--blue); }
+
+  .phases { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 8px; }
+  .phase {
+    border: 1px solid var(--line); border-radius: 9px; padding: 8px 9px;
+    background: rgba(255,255,255,.55);
+  }
+  .phase .ph { font-size: 10px; font-weight: 700; display: flex; align-items: center; gap: 5px; }
+  .phase .ph em { font-style: normal; font-size: 8.5px; color: var(--muted); font-weight: 500; margin-left: auto; }
+  .phase ul { margin: 5px 0 0 12px; }
+  .phase li { font-size: 9.5px; line-height: 1.6; color: var(--text-2); }
+  .phase .risk { margin-top: 5px; font-size: 8.5px; color: var(--muted); }
+
+  .skip { font-size: 10px; color: var(--text-2); line-height: 1.65; margin-top: 6px; }
+  .skip b { color: var(--text); }
+  .accept { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 8px; font-size: 9.5px; color: var(--text-2); }
+  .accept span { display: inline-flex; align-items: center; gap: 4px; }
+  .accept .ok { color: var(--green); font-weight: 700; }
+  .footnote { margin-top: 4px; font-size: 9px; color: var(--muted); }
+</style>
+</head>
+<body>
+  <div class="page-title">CLI-Manager 侧边栏 · 复刻 DSH 双视图</div>
+  <div class="page-sub">
+    复刻的是 DSH 侧边栏的<b>信息结构</b>，不是皮肤：上半部分「最近」跨项目平铺，下半部分「工作区」保留现有项目树；两边共用同一份历史数据，点任意一行直接 resume。<br />
+    配色沿用 CLI-Manager 的暖纸主题（#f4f5f7 / #c46a2d），不照搬 DSH 的深色皮肤。
+  </div>
+
+  <div class="layout">
+    <!-- ================= 侧边栏 ================= -->
+    <aside class="sidebar">
+      <div class="side-head">
+        <div class="logo">CLI</div>
+        <div class="app-name">CLI-MANAGER</div>
+        <button class="head-btn" title="折叠侧边栏">⟨</button>
+        <button class="head-btn" title="设置">⚙</button>
+      </div>
+
+      <div class="search-row">
+        <span class="mag">⌕</span>
+        <span>搜索项目 / 会话…</span>
+        <kbd>Ctrl K</kbd>
+      </div>
+
+      <div class="chips">
+        <span class="chip">全部来源 <span class="caret">▾</span></span>
+        <span class="chip ghost">＋ 项目</span>
+        <span class="chip ghost">＋ 分组</span>
+      </div>
+
+      <!-- ① 区块头 -->
+      <div class="section-head">
+        <span class="sec-title">会话</span>
+        <span class="sec-count">24</span>
+        <span class="mark sec">①</span>
+        <span class="sec-actions">
+          <button title="视图：双视图 / 仅最近 / 仅工作区">▤</button>
+          <button title="排序：最近更新 / 手动">⇅</button>
+          <button title="新建">＋</button>
+        </span>
+      </div>
+      <div class="subhead">
+        <span class="chev">▾</span><span>最近</span><span class="mark sec">③</span>
+        <span class="muted">按更新时间 · 跨项目</span>
+      </div>
+
+      <!-- ② 置顶会话 -->
+      <div class="pinned">
+        <div class="pinned-head">
+          <span class="chev">▾</span>
+          <span class="pin-ico"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5" r="2.6"/><path d="M8 7.6L8 14.4"/><path d="M5.6 12.6L10.4 12.6"/></svg></span>
+          <span>置顶会话</span>
+          <span class="count">3</span>
+          <span class="mark sec" style="position:static;transform:none;margin-left:2px">②</span>
+        </div>
+        <div class="pinned-body">
+          <div class="srow">
+            <span class="pin-glyph"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5" r="2.6"/><path d="M8 7.6L8 14.4"/><path d="M5.6 12.6L10.4 12.6"/></svg></span>
+            <span class="stitle">opencode2api：代理池分析</span>
+            <span class="ptag">opencode2api</span>
+            <span class="stime">2小时</span>
+          </div>
+          <div class="srow">
+            <span class="pin-glyph"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5" r="2.6"/><path d="M8 7.6L8 14.4"/><path d="M5.6 12.6L10.4 12.6"/></svg></span>
+            <span class="stitle">收尾任务：newpc 环境迁移</span>
+            <span class="ptag">xjh-new</span>
+            <span class="stime">17天</span>
+          </div>
+          <div class="srow">
+            <span class="pin-glyph"><svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="5" r="2.6"/><path d="M8 7.6L8 14.4"/><path d="M5.6 12.6L10.4 12.6"/></svg></span>
+            <span class="stitle">手机卡矩阵管理 · 提醒程序</span>
+            <span class="ptag">工具：逆向反代</span>
+            <span class="stime">8天</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ③ 最近列表 -->
+      <div class="scroll">
+        <div style="padding: 0 6px;">
+          <div class="srow active">
+            <span class="src">C</span>
+            <span class="dot g"></span>
+            <span class="stitle">我这个项目有一点问题，就是它的这个侧边栏…</span>
+            <span class="ptag">CLI-Manager</span>
+            <span class="stime">刚刚</span>
+          </div>
+          <div class="srow">
+            <span class="src">C</span>
+            <span class="flag"><svg width="9" height="9" viewBox="0 0 12 12" fill="none"><path d="M2.2 1.4v9.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M3 1.9h6.2L7.7 4.3 9.2 6.7H3z" fill="currentColor"/></svg></span>
+            <span class="stitle">opencode2api：代理池分析</span>
+            <span class="ptag">opencode2api</span>
+            <span class="stime">2小时</span>
+          </div>
+          <div class="srow">
+            <span class="src">C</span>
+            <span class="stitle">Alt+Tab 无反应解决方法</span>
+            <span class="ptag">xjh-new</span>
+            <span class="stime">3小时</span>
+          </div>
+          <div class="srow">
+            <span class="src">C</span>
+            <span class="dot o"></span>
+            <span class="stitle">本地启动项目及 Docker 服务</span>
+            <span class="ptag">opencode2api</span>
+            <span class="stime">3小时</span>
+          </div>
+          <div class="srow">
+            <span class="src">C</span>
+            <span class="stitle">vps：一些反代项目更新</span>
+            <span class="ptag">opencode2api</span>
+            <span class="stime">12小时</span>
+          </div>
+          <div class="srow">
+            <span class="src">C</span>
+            <span class="flag"><svg width="9" height="9" viewBox="0 0 12 12" fill="none"><path d="M2.2 1.4v9.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M3 1.9h6.2L7.7 4.3 9.2 6.7H3z" fill="currentColor"/></svg></span>
+            <span class="stitle">探测 DeepSeek API 无限使用</span>
+            <span class="ptag">opencode2api</span>
+            <span class="stime">13小时</span>
+          </div>
+          <div class="srow">
+            <span class="src">X</span>
+            <span class="stitle">视频号 AI 课程上架要求调研</span>
+            <span class="ptag">xjh-new</span>
+            <span class="stime">23小时</span>
+          </div>
+          <div class="srow">
+            <span class="src">C</span>
+            <span class="stitle">中转：讯飞 pdf 问题处理</span>
+            <span class="ptag">中转：讯飞pdf问题处理</span>
+            <span class="stime">1天</span>
+          </div>
+          <button class="more-line">展开其余 16 个会话 ⌄</button>
+        </div>
+
+        <div class="divider"></div>
+
+        <!-- ④ 工作区 -->
+        <div class="section-head">
+          <span class="sec-title">工作区</span>
+          <span class="sec-count">6</span>
+          <span class="mark sec">④</span>
+          <span class="sec-actions">
+            <button title="视图">▤</button>
+            <button title="添加工作区">＋</button>
+          </span>
+        </div>
+        <div class="tree">
+          <div class="proj sel">
+            <span class="chev">▾</span><span class="folder"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.2 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+            <span class="pname">CLI-Manager</span>
+            <span class="run" title="有终端在运行"></span>
+            <span class="pcount">12</span>
+          </div>
+          <div class="indent">
+            <div class="srow active">
+              <span class="dot g"></span>
+              <span class="stitle">我这个项目有一点问题，就是它的这个侧边栏…</span>
+              <span class="stime">刚刚</span>
+            </div>
+            <div class="srow">
+              <span class="stitle">我当前电脑安装的这个是我们这个项目源码打包后的最新的么？</span>
+              <span class="stime">11天</span>
+            </div>
+            <div class="srow">
+              <span class="stitle">我们这个项目 git 保存一下吧？看着有点乱？</span>
+              <span class="stime">11天</span>
+            </div>
+            <button class="more-line">展开 9 条 ⌄</button>
+          </div>
+
+          <div class="proj">
+            <span class="chev">▸</span><span class="folder"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.2 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+            <span class="pname">opencode2api</span>
+            <span class="run"></span>
+            <span class="pcount">7</span>
+          </div>
+          <div class="proj">
+            <span class="chev">▸</span><span class="folder"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.2 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+            <span class="pname">xjh-new</span>
+            <span class="pcount">4</span>
+          </div>
+          <div class="proj">
+            <span class="chev">▸</span><span class="folder"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.2 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+            <span class="pname">中转：讯飞pdf问题处理</span>
+            <span class="pcount">1</span>
+          </div>
+
+          <div class="group-row">
+            <span class="chev">▾</span><span>逆向 / 工具</span><span class="gcount">2 个项目</span>
+          </div>
+          <div class="gbox">
+            <div class="proj">
+              <span class="chev">▸</span><span class="folder"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.2 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+              <span class="pname">工具：逆向反代</span>
+              <span class="warn">!</span>
+              <span class="pcount">3</span>
+            </div>
+            <div class="proj">
+              <span class="chev">▸</span><span class="folder"><svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.2 1.5h5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/></svg></span>
+              <span class="pname">opencode2api-fork</span>
+              <span class="pcount">0</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="side-foot">
+        <button class="foot-btn on" title="终端模式">▣ 内部</button>
+        <button class="foot-btn" title="紧凑模式">▥</button>
+        <button class="foot-btn" title="统计">▤</button>
+        <span class="foot-spacer"></span>
+        <span class="ver">v0.9.7</span>
+        <button class="foot-btn" title="设置">⚙</button>
+      </div>
+    </aside>
+
+    <!-- ================= 右侧说明 ================= -->
+    <div class="notes">
+      <div class="card">
+        <h2>先看结论<span class="tag">能复刻，分三期</span></h2>
+        <div class="lead">
+          DSH 侧边栏真正的价值不是“好看”，是<b>两种找会话的方式同时存在</b>：赶时间时看「最近」一条时间轴，知道项目在哪时走「工作区」树。CLI-Manager 现在只有后者，而且每个项目默认只露出 3 条，所以“最近聊的那条”经常藏在第二屏。复刻后两种入口并存，数据完全共用，不新增第二套会话库。
+        </div>
+        <div class="legend">
+          <div class="item"><span class="n">①</span><span><b>会话区头</b>：搜索、视图（双视图 / 仅最近 / 仅工作区）、排序（最近更新 / 手动）、新建。</span></div>
+          <div class="item"><span class="n">②</span><span><b>置顶会话</b>：复用现有「收藏 starred」，折叠区 + 数量；右键置顶 / 取消置顶。</span></div>
+          <div class="item"><span class="n">③</span><span><b>最近列表</b>：跨项目按更新时间倒序，默认 8 条；每行 = 来源徽标 + 状态点 + 标题 + 项目标签 + 相对时间。</span></div>
+          <div class="item"><span class="n">④</span><span><b>工作区树</b>：现有项目树原样保留——分组、拖拽、多选、右键、每项目近期对话，零功能丢失。</span></div>
+          <div class="item"><span class="n" style="background:var(--muted)">·</span><span><b>行内标记</b>：绿点=答完没看，蓝旗=已读待回，橙点=终端在跑；24 小时自动过期。</span></div>
+          <div class="item"><span class="n" style="background:var(--muted)">·</span><span><b>右键菜单</b>：置顶、重命名、标记已处理、在历史中打开、复制会话 ID。</span></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>DSH 能力 → CLI-Manager 落点</h2>
+        <table>
+          <thead>
+            <tr><th style="width:24%">DSH 元素</th><th style="width:37%">CLI-Manager 做法</th><th style="width:27%">数据来源</th><th style="width:12%">阶段</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><b>最近</b>（跨工作区时间轴）</td><td>新增「最近」区，默认 8 条 + 展开其余</td><td>history_list_sessions（已有）</td><td><span class="p1">P1</span></td></tr>
+            <tr><td><b>置顶会话 · N</b></td><td>复用现有收藏 starred，折叠区 + 计数</td><td>session_meta.starred（已有）</td><td><span class="p1">P1</span></td></tr>
+            <tr><td><b>工作区树</b></td><td>现有项目树保留，会话行统一成新样式</td><td>projects / groups（已有）</td><td><span class="p1">P1</span></td></tr>
+            <tr><td><b>视图 / 排序</b></td><td>双视图（默认）/ 仅最近 / 仅工作区；最近更新 / 手动</td><td>settingsStore（已有）</td><td><span class="p1">P1</span></td></tr>
+            <tr><td><b>右键菜单</b></td><td>置顶、重命名、打开历史、复制 ID；标记已处理放 P2</td><td>updateMeta（已有）+ 新字段</td><td><span class="p1">P1</span></td></tr>
+            <tr><td><b>绿点 / 蓝旗</b></td><td>解析最后一条消息角色 + 记录 last_seen_at</td><td>需 DB 加列 + 会话尾部解析</td><td><span class="p2">P2</span></td></tr>
+            <tr><td><b>运行中 / 等待审批</b></td><td>橙点 + 呼吸；审批态 CLI 侧暂拿不到，先只做运行/退出</td><td>terminalStore（部分已有）</td><td><span class="p2">P2</span></td></tr>
+            <tr><td><b>搜索会话内容</b></td><td>复用 history_search，结果同时过滤两区</td><td>history_search（已有）</td><td><span class="p3">P3</span></td></tr>
+            <tr><td><b>手动排序 / 拖拽置顶</b></td><td>项目树已有拖拽；会话拖拽放最后</td><td>reorderItems（已有）</td><td><span class="p3">P3</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>落地顺序与风险</h2>
+        <div class="phases">
+          <div class="phase">
+            <div class="ph">P1 布局复刻 <em>不动数据库</em></div>
+            <ul>
+              <li>最近区 + 置顶区 + 视图切换</li>
+              <li>会话行统一：徽标/状态/项目标签/时间</li>
+              <li>会话右键：置顶、重命名、打开历史</li>
+              <li>折叠状态、视图模式持久化</li>
+            </ul>
+            <div class="risk">风险低：只读现有数据，旧树零改动</div>
+          </div>
+          <div class="phase">
+            <div class="ph">P2 状态标记 <em>需迁移</em></div>
+            <ul>
+              <li>session_stats_cache 加 last_role / last_message_at</li>
+              <li>session_meta 加 last_seen_at / handled_at</li>
+              <li>绿点/蓝旗 + 24h 过期 + 标记已处理</li>
+              <li>运行中橙点（打开会话时记录 resume 键）</li>
+            </ul>
+            <div class="risk">风险中：先备份 DB，加列走 ALTER TABLE</div>
+          </div>
+          <div class="phase">
+            <div class="ph">P3 搜索与效率 <em>复用后端</em></div>
+            <ul>
+              <li>会话全文搜索接入 history_search</li>
+              <li>结果高亮 + 键盘上下/Enter</li>
+              <li>拖拽置顶、最近列表条数可调</li>
+            </ul>
+            <div class="risk">风险低：后端接口已存在</div>
+          </div>
+        </div>
+        <div class="skip">
+          <b>不照搬：</b>DSH 的「新会话」大按钮、「插件」「自动化任务」入口、分叉会话、归档会话——这些是 DSH agent 体系的功能，CLI-Manager 没有对应语义，硬做只会多两个点不动的按钮。归档若后续需要，放 P2 之后单独加。
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>验收标准（主程序为准）</h2>
+        <div class="accept">
+          <span><b class="ok">✓</b> 旧项目树功能零丢失：分组/拖拽/多选/右键/启动全部可用</span>
+          <span><b class="ok">✓</b> 20 秒自动刷新 + 聚焦/展开刷新仍生效</span>
+          <span><b class="ok">✓</b> 点最近/置顶/项目下任意会话都能正确 resume</span>
+          <span><b class="ok">✓</b> 视图模式、折叠状态重启后保持</span>
+          <span><b class="ok">✓</b> 移动端抽屉布局不挤爆，会话行可点</span>
+          <span><b class="ok">✓</b> tsc / build / cargo check 全绿，安装包能启动</span>
+        </div>
+        <div class="footnote">说明：示意图里的会话标题、项目名取自你本机真实数据，仅用于判断信息密度和层级，不是最终文案。</div>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

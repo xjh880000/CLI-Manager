@@ -62,6 +62,12 @@ export interface TerminalSession {
   shell?: string | null;
   envVars?: Record<string, string>;
   startupCmd?: string;
+  /**
+   * 终端尺寸归谁管："desktop" | "web"（= 创建它的那端）。
+   * ⚠️ 一个 PTY 进程只有一个宽度。非 owner 端只能"照抄"当前列数，
+   * 不能按自己屏幕改宽度 —— 否则对方画面立刻叠字错乱且永不自愈。
+   */
+  owner?: string;
   // 跨端发现的临时会话（exe/web 互相注入的孤儿）：标记后不参与持久化，
   // 防止 saveSessions 把它们写入 localStorage、刷新后 restoreSessions 又重建复活。
   discovered?: boolean;

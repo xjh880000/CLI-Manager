@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<title>侧边栏近期对话 · 修复前后对照</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --page: #e9e4d9;
+    --panel: #f8f5ef;
+    --panel-2: #f3efe6;
+    --line: #e2dbcd;
+    --line-strong: #d5cbb9;
+    --text: #2f2c26;
+    --text-2: #6b665c;
+    --text-3: #a8a194;
+    --green: #5d9b52;
+    --green-soft: #e7f0e2;
+    --red: #c0564a;
+    --red-soft: #f6e7e3;
+    --chip: #ece6d9;
+    --white: #fffdf8;
+  }
+  body {
+    background: var(--page);
+    font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+    color: var(--text);
+    padding: 28px 32px 22px;
+    width: 1080px;
+  }
+  .page-title { font-size: 19px; font-weight: 700; letter-spacing: 0.2px; }
+  .page-sub { margin-top: 6px; font-size: 12px; color: var(--text-2); line-height: 1.6; }
+  .page-sub b { color: var(--text); }
+  .cols { display: flex; gap: 22px; margin-top: 20px; }
+  .col { width: 476px; }
+  .col-head {
+    display: flex; align-items: center; justify-content: space-between;
+    margin-bottom: 8px; padding: 0 4px;
+  }
+  .col-title { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 700; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; }
+  .dot.bad { background: var(--red); }
+  .dot.good { background: var(--green); }
+  .col-note { font-size: 11px; color: var(--text-2); }
+  .badge-live {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 10px; font-weight: 700; color: #3f7437;
+    background: var(--green-soft); border: 1px solid #c9dfc0;
+    border-radius: 999px; padding: 2px 8px;
+  }
+  .badge-live .pulse {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--green);
+    box-shadow: 0 0 0 2px rgba(93,155,82,.18);
+  }
+  .sidebar {
+    background: var(--panel); border: 1px solid var(--line-strong);
+    border-radius: 16px; padding: 12px 10px 10px;
+    box-shadow: 0 10px 24px rgba(90, 78, 56, 0.08);
+    height: 690px; display: flex; flex-direction: column;
+  }
+  .side-head { display: flex; align-items: center; gap: 7px; padding: 2px 6px 9px; }
+  .side-head .t { font-size: 14px; font-weight: 700; flex: 1; }
+  .src-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: var(--white); border: 1px solid var(--line);
+    border-radius: 999px; padding: 3px 8px; font-size: 10px; color: var(--text-2);
+  }
+  .src-chip .mini-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+  .new-btn {
+    background: #d9822b; color: #fff; border-radius: 8px;
+    font-size: 10px; font-weight: 700; padding: 4px 8px;
+  }
+  .chips { display: flex; gap: 6px; padding: 0 6px 8px; flex-wrap: wrap; }
+  .chip {
+    font-size: 10px; color: var(--text-2); background: var(--chip);
+    border: 1px solid var(--line); border-radius: 7px; padding: 4px 7px;
+  }
+  .chip.ghost { background: transparent; border-style: dashed; }
+  .search {
+    margin: 0 6px 9px; height: 30px; border-radius: 9px;
+    background: var(--white); border: 1px solid var(--line);
+    display: flex; align-items: center; padding: 0 9px;
+    font-size: 11px; color: var(--text-3);
+  }
+  .tree { overflow: hidden; flex: 1; }
+  .project {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 7px; border-radius: 9px; margin: 1px 4px;
+    font-size: 12px; font-weight: 600; position: relative;
+  }
+  .project.sel { background: var(--white); border: 1px solid var(--line-strong); }
+  .chev { font-size: 9px; color: var(--text-3); width: 11px; text-align: center; }
+  .chev.open { color: var(--green); }
+  .pdot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: none; }
+  .pname { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pactions { display: flex; gap: 5px; color: var(--text-3); font-size: 10px; }
+  .sessions { margin: 1px 0 3px 0; }
+  .srow {
+    display: flex; align-items: center; gap: 6px;
+    padding: 3px 6px 3px 34px; border-radius: 7px;
+    font-size: 11px; color: var(--text-2);
+  }
+  .srow .badge {
+    flex: none; width: 13px; height: 13px; border-radius: 3px;
+    background: var(--green-soft); color: #4f8247;
+    font-size: 8px; font-weight: 800; display: flex; align-items: center; justify-content: center;
+  }
+  .srow .stitle { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .srow .stime { flex: none; font-size: 9px; color: var(--text-3); }
+  .srow.new { background: linear-gradient(90deg, rgba(93,155,82,.13), rgba(93,155,82,0)); }
+  .srow.new .stime { color: #4f8247; font-weight: 700; }
+  .more {
+    margin-left: 34px; font-size: 9px; color: var(--text-3);
+    display: inline-flex; align-items: center; gap: 3px; padding: 2px 6px;
+  }
+  .empty-note {
+    margin: 2px 0 4px 34px; padding: 5px 8px;
+    border: 1px dashed #d9a79f; border-radius: 7px;
+    background: rgba(192,86,74,.06);
+    font-size: 10px; color: #a5534a; line-height: 1.5;
+  }
+  .after-note {
+    margin: 2px 0 4px 34px; padding: 5px 8px;
+    border: 1px dashed #b9d3ae; border-radius: 7px;
+    background: rgba(93,155,82,.07);
+    font-size: 10px; color: #4f7a46; line-height: 1.5;
+  }
+  .foot {
+    margin-top: 16px; display: flex; gap: 18px;
+    font-size: 11px; color: var(--text-2); line-height: 1.7;
+  }
+  .foot .k {
+    display: inline-block; width: 7px; height: 7px; border-radius: 2px;
+    margin-right: 5px; vertical-align: 1px;
+  }
+  .k.g { background: var(--green); }
+  .k.r { background: var(--red); }
+  .foot b { color: var(--text); }
+</style>
+</head>
+<body>
+  <div class="page-title">侧边栏「近期对话」修复前后对照</div>
+  <div class="page-sub">
+    根因：会话列表只在应用启动时加载一次（冻结），且中文路径项目编码不匹配。<br />
+    修复后：<b>20 秒自动刷新 + 聚焦/展开立即刷新</b>，新聊完的会话会自动出现在对应项目下，并自动展开。
+  </div>
+
+  <div class="cols">
+    <!-- 修复前 -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-title"><span class="dot bad"></span>修复前（现在）</div>
+        <div class="col-note">列表停在 10-25，之后的新会话全部不可见</div>
+      </div>
+      <div class="sidebar">
+        <div class="side-head">
+          <span class="t">Projects</span>
+          <span class="src-chip"><span class="mini-dot"></span>Claude ▾</span>
+          <span class="new-btn">+ 新建</span>
+        </div>
+        <div class="chips">
+          <span class="chip">▶ 启动筛选</span>
+          <span class="chip">▶ 启动已选 (1)</span>
+          <span class="chip ghost">× 清空</span>
+        </div>
+        <div class="search">Search...</div>
+
+        <div class="tree">
+          <div class="project">
+            <span class="chev open">▾</span><span class="pdot"></span>
+            <span class="pname">中转：讯飞pdf问题处理</span>
+            <span class="pactions">▶ ✎ 🗑</span>
+          </div>
+          <div class="empty-note">展开后空无一物 —— 今天 05:04 的会话没被加载</div>
+
+          <div class="project sel">
+            <span class="chev open">▾</span><span class="pdot"></span>
+            <span class="pname">CLI-Manager</span>
+          </div>
+          <div class="sessions">
+            <div class="srow"><span class="badge">C</span><span class="stitle">我当前电脑安装的这个是我们这个项目源码打包后的最新的么？？</span><span class="stime">9天</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">我们这个项目git保存一下吧？看着有点乱？</span><span class="stime">9天</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">This session is being continued…</span><span class="stime">15天</span></div>
+            <span class="more">展开 1 条 ⌄</span>
+          </div>
+
+          <div class="project">
+            <span class="chev open">▾</span><span class="pdot"></span>
+            <span class="pname">opencode2api</span>
+          </div>
+          <div class="empty-note">展开后空无一物 —— 今天 04:51 的会话没被加载</div>
+
+          <div class="project">
+            <span class="chev open">▾</span><span class="pdot"></span>
+            <span class="pname">xjh-new</span>
+            <span class="pactions">▶ ✎ 🗑</span>
+          </div>
+          <div class="sessions">
+            <div class="srow"><span class="badge">C</span><span class="stitle">[Image #1] 看一下我的这个DASH为什么白屏了呀？</span><span class="stime">1天</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">[Image #1] [Image #2] 现在报错了赶紧解决</span><span class="stime">4天</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">[Image #2] dsh桌面又出问题了。。解决一下吧</span><span class="stime">9天</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle"># 收尾任务：newpc 环境迁移（XJH 笔记本 → 本机）</span><span class="stime">15天</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">你在用户的 Windows 新台式机上工作…</span><span class="stime">16天</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">你好你看下我这个电脑我为啥无法连WiFi？</span><span class="stime">16天</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 修复后 -->
+    <div class="col">
+      <div class="col-head">
+        <div class="col-title"><span class="dot good"></span>修复后（自动刷新）</div>
+        <div class="col-note"><span class="badge-live"><span class="pulse"></span>自动刷新 · 20s</span></div>
+      </div>
+      <div class="sidebar">
+        <div class="side-head">
+          <span class="t">Projects</span>
+          <span class="src-chip"><span class="mini-dot"></span>Claude ▾</span>
+          <span class="new-btn">+ 新建</span>
+        </div>
+        <div class="chips">
+          <span class="chip">▶ 启动筛选</span>
+          <span class="chip">▶ 启动已选 (1)</span>
+          <span class="chip ghost">× 清空</span>
+        </div>
+        <div class="search">Search...</div>
+
+        <div class="tree">
+          <div class="project">
+            <span class="chev open">▾</span><span class="pdot"></span>
+            <span class="pname">中转：讯飞pdf问题处理</span>
+            <span class="pactions">▶ ✎ 🗑</span>
+          </div>
+          <div class="sessions">
+            <div class="srow new"><span class="badge">C</span><span class="stitle">我这个项目本地运行了么？？docker启动了么？</span><span class="stime">8分钟</span></div>
+            <span class="more">展开 1 条 ⌄</span>
+          </div>
+          <div class="after-note">近 48 小时有会话 → 自动展开</div>
+
+          <div class="project sel">
+            <span class="chev open">▾</span><span class="pdot"></span>
+            <span class="pname">CLI-Manager</span>
+          </div>
+          <div class="sessions">
+            <div class="srow new"><span class="badge">C</span><span class="stitle">我这个项目有一点问题，就是它的这个侧边栏…</span><span class="stime">刚刚</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">我当前电脑安装的这个是我们这个项目源码打包后的最新的么？？</span><span class="stime">11天</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">我们这个项目git保存一下吧？看着有点乱？</span><span class="stime">11天</span></div>
+            <span class="more">展开 2 条 ⌄</span>
+          </div>
+
+          <div class="project">
+            <span class="chev open">▾</span><span class="pdot"></span>
+            <span class="pname">opencode2api</span>
+          </div>
+          <div class="sessions">
+            <div class="srow new"><span class="badge">C</span><span class="stitle">[Image #1] 看下为啥会出现这个情况告诉我分析一下？</span><span class="stime">21分钟</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">你帮我看一下我这个项目部署到VPS上面去了之后…</span><span class="stime">1天</span></div>
+            <span class="more">展开 4 条 ⌄</span>
+          </div>
+          <div class="after-note">中文路径项目也能正确匹配到会话（修复编码规则）</div>
+
+          <div class="project">
+            <span class="chev open">▾</span><span class="pdot"></span>
+            <span class="pname">xjh-new</span>
+            <span class="pactions">▶ ✎ 🗑</span>
+          </div>
+          <div class="sessions">
+            <div class="srow new"><span class="badge">C</span><span class="stitle">看下我电脑配置有什么可以高性价比升级的</span><span class="stime">5小时</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">[Image #1] 看一下我的这个DASH为什么白屏了呀？</span><span class="stime">3天</span></div>
+            <div class="srow"><span class="badge">C</span><span class="stitle">[Image #1] [Image #2] 现在报错了赶紧解决</span><span class="stime">6天</span></div>
+            <span class="more">展开 5 条 ⌄</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="foot">
+    <span><span class="k r"></span><b>修复前</b>：展开项目 → 没有今天的对话</span>
+    <span><span class="k g"></span><b>修复后</b>：新会话自动出现，时间标签实时走动（刚刚 / N分钟）</span>
+  </div>
+</body>
+</html>

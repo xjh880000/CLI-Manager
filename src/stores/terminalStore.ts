@@ -9,6 +9,8 @@ import {
   terminalListSessions,
   loadLastTermSize,
   checkPathsExist,
+  terminalTakeOver,
+  isTauri,
   type SessionMetaInfo,
 } from "../lib/api";
 import { toast } from "sonner";
@@ -35,6 +37,11 @@ interface TerminalStore {
   activeSessionId: string | null;
   sessionStatuses: Record<string, SessionStatus>;
   statusListeners: Record<string, UnlistenFn>;
+  /**
+   * 各会话 PTY 的当前尺寸（后端广播的真相，非本端屏幕尺寸）。
+   * 非 owner 端用它"照抄"列数 —— 一端的显示尺寸永远不写进对方的 PTY。
+   */
+  sessionSizes: Record<string, { cols: number; rows: number }>;
   splits: Record<string, SplitState>;
   loaded: boolean;
   createSession: (projectId?: string, cwd?: string, title?: string, startupCmd?: string, envVars?: Record<string, string>, shell?: string) => Promise<string>;
@@ -42,6 +49,8 @@ interface TerminalStore {
   createDefaultSession: (title?: string) => Promise<string>;
   closeSession: (id: string) => Promise<void>;
   setActive: (id: string) => void;
+  /** 接管终端尺寸控制权（把 owner 改成自己所在的端），之后本端才能按自己屏幕改宽度 */
+  takeOverSession: (id: string) => Promise<void>;
   reorderSessions: (fromId: string, toId: string) => void;
   splitTerminal: (sessionId: string, direction: "horizontal" | "vertical", cwd?: string, shell?: string, ratio?: number) => Promise<void>;
   unsplitTerminal: (sessionId: string) => Promise<void>;
@@ -60,6 +69,11 @@ interface TerminalStore {
   closePanelSession: (id: string) => Promise<void>;
   setPanelActiveSession: (id: string) => void;
   restorePanelSessions: () => Promise<void>;
+}
+
+/** 当前端身份：决定谁是终端尺寸的 owner（创建者可改宽度，另一端只照抄）。 */
+function myEnd(): "desktop" | "web" {
+  return isTauri() ? "desktop" : "web";
 }
 
 /** initSessionSync 防止 StrictMode 双调�?*/
@@ -139,6 +153,12 @@ function discoverSession(input: {
   envVars?: Record<string, string>;
   /** 底部终端面板会话：注�?panelSessions 而非主栏 sessions，实现两端底部面�?1:1 */
   panel?: boolean;
+  /** 启动命令（"claude --resume <id>"）：让本端知道这个终端已经开了哪条会话 */
+  startupCmd?: string;
+  /** 创建者 "desktop" | "web"：只有创建者能改这个终端的尺寸 */
+  owner?: string;
+  /** 进程当前尺寸 [cols, rows] */
+  size?: [number, number];
 }): void {
   const store = useTerminalStore.getState();
   const isPanel = input.panel === true;
@@ -151,6 +171,16 @@ function discoverSession(input: {
   if (input.cwd && isDeletedCwd(input.cwd)) {
     return;
   }
+
+  // 记录进程当前尺寸（后续 resized 广播会持续更新）
+  const sizePatch = input.size
+    ? {
+        sessionSizes: {
+          ...store.sessionSizes,
+          [input.id]: { cols: input.size[0], rows: input.size[1] },
+        },
+      }
+    : {};
 
   if (isPanel) {
     // 底部面板注入：仅 panelSessions 内去�?+ �?cwd 去重，不碰主�?
@@ -180,6 +210,8 @@ function discoverSession(input: {
     cwd: input.cwd,
     shell: input.shell,
     envVars: input.envVars,
+    startupCmd: input.startupCmd,
+    owner: input.owner,
     // 跨端注入的临时会话：不持久化，关闭即消失（防�?saveSessions 污染 localStorage 后刷新复活）
     discovered: true,
   };
@@ -191,6 +223,7 @@ function discoverSession(input: {
       panelSessions: newPanel,
       panelActiveSessionId: input.id,
       sessionStatuses: { ...store.sessionStatuses, [input.id]: "running" },
+      ...sizePatch,
     });
   } else {
     // 同项目靠拢插入（�?createSession 相同的分组逻辑�?
@@ -217,6 +250,7 @@ function discoverSession(input: {
     useTerminalStore.setState({
       sessions: current,
       sessionStatuses: { ...store.sessionStatuses, [input.id]: "running" },
+      ...sizePatch,
     });
   }
 
@@ -270,6 +304,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
   activeSessionId: null,
   sessionStatuses: {},
   statusListeners: {},
+  sessionSizes: {},
   splits: {},
   loaded: false,
   sessionSyncUnlisten: null,
@@ -291,6 +326,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         cwd: cwd ?? null,
         envVars: envVars ?? null,
         shell: resolvedShell,
+        // 记录启动命令（后端只存不执行）：另一端据此认领同一会话，不再重复开 PTY
+        startupCmd: startupCmd ?? null,
       });
     } catch (err) {
       const description = String(err);
@@ -311,6 +348,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       shell: resolvedShell,
       envVars,
       startupCmd,
+      owner: myEnd(),
     };
 
     // 确保 loaded 状态为 true
@@ -393,6 +431,17 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
   createDefaultSession: async (title) => {
     const cwd = await resolveDefaultNewTerminalCwd();
     return get().createSession(undefined, cwd, title ?? "Terminal");
+  },
+
+  takeOverSession: async (id) => {
+    await terminalTakeOver(id);
+    const patch = (list: TerminalSession[]) =>
+      list.map((s) => (s.id === id ? { ...s, owner: myEnd() } : s));
+    set((state) => ({
+      sessions: patch(state.sessions),
+      panelSessions: patch(state.panelSessions),
+    }));
+    logWarn("[pty] take over", { id, owner: myEnd() });
   },
 
   closeSession: async (id) => {
@@ -934,6 +983,9 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         envVars: meta.env_vars ?? undefined,
         // panel 会话注入底部面板，实现两端底部面�?1:1
         panel: meta.panel,
+        startupCmd: meta.startup_cmd ?? undefined,
+        owner: meta.owner ?? undefined,
+        size: meta.size ?? undefined,
       });
     }
 
@@ -964,6 +1016,9 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
             shell: ev.shell ?? undefined,
             envVars: ev.env_vars ?? undefined,
             panel: ev.panel,
+            startupCmd: ev.startup_cmd ?? undefined,
+            owner: ev.owner ?? undefined,
+            size: ev.size ?? undefined,
           });
         } else if (ev.type === "closed") {
           // 从主 sessions + panelSessions 移除
@@ -979,6 +1034,8 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
             delete newStatuses[ev.session_id];
             delete newListeners[ev.session_id];
             const newSplits = { ...store.splits };
+            const newSizes = { ...store.sessionSizes };
+            delete newSizes[ev.session_id];
             // 清理 splits 中指向该 session 的引用（second / stack�?
             for (const [pid, split] of Object.entries(newSplits)) {
               if (
@@ -1004,6 +1061,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
               sessionStatuses: newStatuses,
               statusListeners: newListeners,
               splits: newSplits,
+              sessionSizes: newSizes,
             });
             // 同步清理持久化：对端关闭的会话不残留 localStorage，刷新后不会恢复重建
             useSessionStore.getState().saveSessions(remaining).catch(() => {});
@@ -1014,6 +1072,23 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
             sessionStatuses: {
               ...state.sessionStatuses,
               [ev.session_id]: ev.status as SessionStatus,
+            },
+          }));
+        } else if (ev.type === "owner-changed") {
+          // 控制权转移：接管方之外的端立刻变成"照抄尺寸"，不再按自己屏幕改 PTY
+          const patchOwner = (list: TerminalSession[]) =>
+            list.map((s) => (s.id === ev.session_id ? { ...s, owner: ev.owner } : s));
+          useTerminalStore.setState((state) => ({
+            sessions: patchOwner(state.sessions),
+            panelSessions: patchOwner(state.panelSessions),
+          }));
+        } else if (ev.type === "resized") {
+          // 尺寸广播：owner 改了 PTY 列数 → 所有端照抄，避免一端按宽列画、一端按窄列画
+          // （各端屏幕尺寸不同只会影响"看得见多少"，不影响进程实际列数）。
+          useTerminalStore.setState((state) => ({
+            sessionSizes: {
+              ...state.sessionSizes,
+              [ev.session_id]: { cols: ev.cols, rows: ev.rows },
             },
           }));
         }
@@ -1039,6 +1114,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
         envVars: envVars ?? null,
         shell: resolvedShell,
         panel: true,
+        startupCmd: startupCmd ?? null,
       });
     } catch (err) {
       toast.error("创建面板终端失败", { description: String(err) });
@@ -1053,6 +1129,7 @@ export const useTerminalStore = create<TerminalStore>((set, get) => ({
       shell: resolvedShell,
       envVars,
       startupCmd,
+      owner: myEnd(),
     };
 
     const unlisten = await onPtyStatus(sessionId, (payload) => {

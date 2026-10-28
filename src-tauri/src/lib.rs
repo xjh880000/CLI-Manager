@@ -251,6 +251,7 @@ pub fn run() {
             commands::terminal::pty_create,
             commands::terminal::pty_write,
             commands::terminal::pty_resize,
+            commands::terminal::pty_take_over,
             commands::terminal::pty_close,
             commands::terminal::pty_status,
             commands::terminal::pty_list_sessions,

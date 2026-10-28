@@ -10,6 +10,7 @@ import { SplitTerminalView } from "./SplitTerminalView";
 import { CommandTemplatePanel } from "./CommandTemplatePanel";
 import { CommandHistoryPanel } from "./CommandHistoryPanel";
 import { HistoryWorkspace } from "./HistoryWorkspace";
+import { MobileTerminalKeys } from "./MobileTerminalKeys";
 import { openWindowsTerminal } from "../lib/externalTerminal";
 import { Terminal, Plus, Search, GitBranch } from "./icons";
 import { EmptyState } from "./ui/EmptyState";
@@ -243,6 +244,9 @@ export function TerminalTabs() {
           </button>
         </div>
       </div>
+
+      {/* 手机端快捷键条：软键盘没有 Esc/Tab/方向键/Ctrl，TUI 里点不了菜单 */}
+      {!historyOpen && <MobileTerminalKeys sessionId={activeSessionId} />}
 
       {/* Context menu */}
       {contextMenu && (

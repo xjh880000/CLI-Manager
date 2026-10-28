@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { Terminal as XTerm } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { terminalCreate, terminalWrite, terminalResize, terminalClose, onPtyOutput, saveLastTermSize } from "../lib/api";
+import { applyImeCompositionFix } from "../lib/imeCompositionFix";
 import { logWarn } from "../lib/logger";
 import "../App.css";
 import "./web.css";
@@ -51,6 +52,8 @@ function WebTerminal({ session }: { session: WebSession }) {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(container);
+    // 输入法组合跟随光标修复（同桌面端）：锚定稳定格 + 一次组合只定位一次
+    applyImeCompositionFix(term);
 
     // cellWidth 就绪的可靠信号：canvas 首次渲染后 onRender 触发，此时 fit 才能算出正确 cols。
     // 浏览器加载时布局未完成容器宽为 0 → 首帧渲染前 fit 会算错；首帧渲染后补一次正确 fit。

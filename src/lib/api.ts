@@ -45,7 +45,10 @@ async function request<T>(path: string, method: "GET" | "POST", body?: unknown):
     } catch {
       /* ignore non-json error body */
     }
-    throw new Error(detail);
+    // 带上 HTTP 状态码：调用方需要区分 409（尺寸控制权被拒）/404（会话没了）等语义
+    const err = new Error(detail) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   const text = await res.text();
   if (!text) return undefined as T;
@@ -58,42 +61,98 @@ async function request<T>(path: string, method: "GET" | "POST", body?: unknown):
 
 // ---------- Web 模式 PTY WebSocket 订阅管理 ----------
 // 每个 session 只维护一条 WS 连接，多个订阅者共享；最后一个退订时关闭。
-// ⚠️ 自动重连：frp 链路抖动（丢包 / RST）常导致 WS 断开。断线后若仍有订阅者，
-// 指数退避重连（500ms 起、上限 4s、最多 10 次）——否则输入会回退 HTTP POST
-// （每击一键 = 一次完整 HTTP 往返，打字极慢）且输出中断。
+// ⚠️ 自动重连（手机端关键）：锁屏 / 切后台 / frp 抖动都会断开 WS。此前只重试
+// 10 次（约 35 秒）就永久放弃 —— 手机锁屏一分钟回来终端就"假死"，输出不再刷新，
+// 只能整页刷新。现在改为：只要还有订阅者就无限重连（退避上限 8s），并在
+// online / visibilitychange（页面重新可见）时立即唤醒，不等退避计时器。
+// ⚠️ 重连不重复回放：服务端每次 WS 连接都会先推最近 64KB 输出快照；客户端 xterm
+// 里已经有这些内容，重连再写一遍会整屏重复/乱码（锁屏恢复会频繁触发）。所以
+// 只有首次连接（含页面刷新）带 replay=1 取快照，重连一律 replay=0。
 
 interface PtyWsEntry {
   ws: WebSocket | null;
   subs: Set<(msg: PtyWsMessage) => void>;
+  /** 立即重连（online / 页面重新可见时调用）。 */
+  reconnect: () => void;
 }
 const wsBySession = new Map<string, PtyWsEntry>();
 
-function wsUrl(sessionId: string): string {
+/** 页面恢复可见 / 网络恢复：把所有断开的连接立刻拉起来（不等退避计时器）。 */
+function wakeAllConnections(): void {
+  for (const entry of wsBySession.values()) entry.reconnect();
+  sessionsWs?.reconnect();
+}
+let wakeListenersAttached = false;
+function ensureWakeListeners(): void {
+  if (wakeListenersAttached || typeof window === "undefined") return;
+  wakeListenersAttached = true;
+  window.addEventListener("online", wakeAllConnections);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") wakeAllConnections();
+  });
+}
+
+function wsUrl(sessionId: string, replay: boolean): string {
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  return `${proto}://${location.host}/ws/pty/${sessionId}`;
+  return `${proto}://${location.host}/ws/pty/${sessionId}?replay=${replay ? 1 : 0}`;
 }
 
 function subscribePtyWeb(sessionId: string, cb: (msg: PtyWsMessage) => void): () => void {
+  ensureWakeListeners();
   let entry = wsBySession.get(sessionId);
   if (!entry) {
     const subs = new Set<(msg: PtyWsMessage) => void>();
     let retryCount = 0;
     let everOpened = false;
-    const entryRef: PtyWsEntry = { ws: null, subs };
+    let closed = false;
+    let retryTimer: number | null = null;
+    const entryRef: PtyWsEntry = { ws: null, subs, reconnect: () => {} };
     wsBySession.set(sessionId, entryRef);
+
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
 
     const notifyExited = () => {
       for (const s of [...subs]) s({ type: "status", status: "exited", exit_code: null });
     };
 
+    const cleanup = () => {
+      closed = true;
+      clearRetry();
+      if (wsBySession.get(sessionId) === entryRef) wsBySession.delete(sessionId);
+    };
+
+    const scheduleConnect = (delay: number) => {
+      if (closed || retryTimer !== null) return;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        connect();
+      }, delay);
+    };
+
     const connect = () => {
       // 已被全部退订清理 → 不再重连
-      if (wsBySession.get(sessionId) !== entryRef) return;
-      const ws = new WebSocket(wsUrl(sessionId));
+      if (closed || wsBySession.get(sessionId) !== entryRef) return;
+      const rs = entryRef.ws?.readyState;
+      if (rs === WebSocket.OPEN || rs === WebSocket.CONNECTING) return;
+      const ws = new WebSocket(wsUrl(sessionId, !everOpened));
       entryRef.ws = ws;
       ws.onmessage = (ev) => {
+        const raw = String(ev.data);
+        // 会话确实不存在（pty 已关 / 宿主重启）：服务端发这行后关闭连接。
+        // 无限重连不能用在"真没了"的会话上，否则永远重试 —— 直接标记退出。
+        if (raw === "ERROR:session-not-found") {
+          logWarn("[ws] PTY session not found, stop reconnecting", { sessionId });
+          notifyExited();
+          cleanup();
+          return;
+        }
         try {
-          const msg = JSON.parse(String(ev.data)) as PtyWsMessage;
+          const msg = JSON.parse(raw) as PtyWsMessage;
           for (const s of [...subs]) s(msg);
         } catch {
           /* 忽略无法解析的消息 */
@@ -105,21 +164,15 @@ function subscribePtyWeb(sessionId: string, cb: (msg: PtyWsMessage) => void): ()
         retryCount = 0;
       };
       ws.onclose = () => {
-        if (wsBySession.get(sessionId) !== entryRef) return; // 已退订清理
+        if (closed || wsBySession.get(sessionId) !== entryRef) return; // 已退订清理
         if (subs.size === 0) {
-          wsBySession.delete(sessionId);
-          return;
-        }
-        if (!everOpened || retryCount >= 10) {
-          // 从未连上（会话不存在 / 认证失败）或重试耗尽 → 通知会话退出并清理
-          logWarn("[ws] PTY WS gave up reconnecting", { sessionId, everOpened, retryCount });
-          notifyExited();
-          wsBySession.delete(sessionId);
+          cleanup();
           return;
         }
         retryCount++;
-        logWarn("[ws] PTY WS closed, will reconnect", { sessionId, retry: retryCount, delayMs: Math.min(500 * retryCount, 4000) });
-        setTimeout(connect, Math.min(500 * retryCount, 4000));
+        const delay = Math.min(500 * retryCount, 8000);
+        logWarn("[ws] PTY WS closed, will reconnect", { sessionId, retry: retryCount, delayMs: delay });
+        scheduleConnect(delay);
       };
       ws.onerror = () => {
         try {
@@ -129,6 +182,16 @@ function subscribePtyWeb(sessionId: string, cb: (msg: PtyWsMessage) => void): ()
         }
       };
     };
+
+    entryRef.reconnect = () => {
+      if (closed) return;
+      const rs = entryRef.ws?.readyState;
+      if (rs === WebSocket.OPEN || rs === WebSocket.CONNECTING) return;
+      clearRetry();
+      retryCount = 0;
+      connect();
+    };
+
     connect();
 
     entry = entryRef;
@@ -139,7 +202,11 @@ function subscribePtyWeb(sessionId: string, cb: (msg: PtyWsMessage) => void): ()
     if (!e) return;
     e.subs.delete(cb);
     if (e.subs.size === 0) {
-      e.ws?.close();
+      try {
+        e.ws?.close();
+      } catch {
+        /* ignore */
+      }
       wsBySession.delete(sessionId);
     }
   };
@@ -157,6 +224,13 @@ export interface TerminalCreateOptions {
   cols?: number;
   /** 初始行数（可选） */
   rows?: number;
+  /**
+   * 启动命令（如 "claude --resume <id>"）。只做「记录」，不会被执行 ——
+   * 后端写进会话元数据，另一端就能知道「这个终端已经打开了哪条会话」，
+   * 点侧边栏那条会话时直接切过去，而不是再开一个 PTY 跑 --resume（两个进程抢同一份
+   * transcript 会互相打断）。
+   */
+  startupCmd?: string | null;
 }
 
 /** 记忆的上次终端尺寸：新建 PTY 时作为初始尺寸，让 PowerShell 提示符直接按正确宽度渲染 */
@@ -190,6 +264,7 @@ export async function terminalCreate(opts: TerminalCreateOptions): Promise<strin
       panel: opts.panel ?? false,
       cols: opts.cols ?? null,
       rows: opts.rows ?? null,
+      startupCmd: opts.startupCmd ?? null,
     });
   }
   const data = await request<{ session_id: string }>("/api/terminal/create", "POST", {
@@ -199,6 +274,7 @@ export async function terminalCreate(opts: TerminalCreateOptions): Promise<strin
     panel: opts.panel ?? false,
     cols: opts.cols ?? null,
     rows: opts.rows ?? null,
+    startup_cmd: opts.startupCmd ?? null,
   });
   return data.session_id;
 }
@@ -226,6 +302,18 @@ export async function terminalResize(sessionId: string, cols: number, rows: numb
   await request("/api/terminal/resize", "POST", { session_id: sessionId, cols, rows });
 }
 
+/**
+ * 接管终端尺寸控制权（把自己变成 owner）。
+ * 只有对端创建的终端需要这个：接管后本端可以按自己屏幕改宽度，对端会同步成同一列数。
+ */
+export async function terminalTakeOver(sessionId: string): Promise<void> {
+  if (isTauri()) {
+    await invoke("pty_take_over", { sessionId });
+    return;
+  }
+  await request("/api/terminal/take-over", "POST", { session_id: sessionId });
+}
+
 export async function terminalClose(sessionId: string): Promise<void> {
   if (isTauri()) {
     await invoke("pty_close", { sessionId });
@@ -249,6 +337,12 @@ export interface SessionMetaInfo {
   env_vars: Record<string, string> | null;
   /** 底部终端面板会话标记（panel=true 应注入 panelSessions 而非主栏） */
   panel?: boolean;
+  /** 启动命令（"claude --resume <id>"）：另一端据此把终端和会话对应起来（不重复开 PTY） */
+  startup_cmd?: string | null;
+  /** 当前 PTY 尺寸 [cols, rows]：另一端据此"照抄"列数，而不是按自己屏幕去改宽度 */
+  size?: [number, number] | null;
+  /** 创建者 "desktop" | "web"：只有创建者有权改这个终端的尺寸 */
+  owner?: string | null;
 }
 
 /** 列出所有活跃会话元数据。 */
@@ -265,26 +359,72 @@ export async function terminalListSessions(): Promise<SessionMetaInfo[]> {
 
 /** 会话生命周期事件（exe/web 双向共享：对方建/关终端时实时收到）。 */
 export type PtySessionEvent =
-  | { type: "created"; session_id: string; cwd: string | null; shell: string | null; env_vars: Record<string, string> | null; panel?: boolean }
+  | {
+      type: "created";
+      session_id: string;
+      cwd: string | null;
+      shell: string | null;
+      env_vars: Record<string, string> | null;
+      panel?: boolean;
+      startup_cmd?: string | null;
+      owner?: string;
+      size?: [number, number] | null;
+    }
   | { type: "closed"; session_id: string }
-  | { type: "status"; session_id: string; status: string; exit_code: number | null };
+  | { type: "status"; session_id: string; status: string; exit_code: number | null }
+  /** 尺寸广播：任一端（只有创建者能改）改了 PTY 列数，其他端照抄，画面才不会一端折行一端不折行 */
+  | { type: "resized"; session_id: string; cols: number; rows: number }
+  /** 尺寸控制权转移（接管）：另一端立即改成「照抄尺寸」模式 */
+  | { type: "owner-changed"; session_id: string; owner: string };
 
 // Web 端 /ws/sessions：单条全局连接，多个监听方共享；最后一个退订时关闭。
-// 自动重连：frp 链路抖动断线后若仍有订阅者，指数退避重连（避免跨端会话不同步）。
-let sessionsWs: { ws: WebSocket | null; subs: Set<(ev: PtySessionEvent) => void> } | null = null;
-let sessionsRetry = 0;
+// 自动重连：断线后只要还有订阅者就无限重连（退避上限 8s），online / 页面重新可见
+// 时立即唤醒 —— 手机锁屏回来后会话生命周期广播能自己恢复，不用刷新页面。
+interface SessionsWsEntry {
+  ws: WebSocket | null;
+  subs: Set<(ev: PtySessionEvent) => void>;
+  reconnect: () => void;
+  dispose: () => void;
+}
+let sessionsWs: SessionsWsEntry | null = null;
 
 function subscribeSessionsWeb(cb: (ev: PtySessionEvent) => void): () => void {
+  ensureWakeListeners();
   if (!sessionsWs) {
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const subs = new Set<(ev: PtySessionEvent) => void>();
-    sessionsWs = { ws: null, subs };
-    let everOpened = false;
+    let retryCount = 0;
+    let closed = false;
+    let retryTimer: number | null = null;
+    const entryRef: SessionsWsEntry = {
+      ws: null,
+      subs,
+      reconnect: () => {},
+      dispose: () => {},
+    };
+    sessionsWs = entryRef;
+
+    const clearRetry = () => {
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+    };
+
+    const scheduleConnect = (delay: number) => {
+      if (closed || retryTimer !== null) return;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        connect();
+      }, delay);
+    };
 
     const connect = () => {
-      if (!sessionsWs) return;
+      if (closed || sessionsWs !== entryRef) return;
+      const rs = entryRef.ws?.readyState;
+      if (rs === WebSocket.OPEN || rs === WebSocket.CONNECTING) return;
       const ws = new WebSocket(`${proto}://${location.host}/ws/sessions`);
-      sessionsWs.ws = ws;
+      entryRef.ws = ws;
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(String(ev.data)) as PtySessionEvent;
@@ -294,21 +434,16 @@ function subscribeSessionsWeb(cb: (ev: PtySessionEvent) => void): () => void {
         }
       };
       ws.onopen = () => {
-        everOpened = true;
-        sessionsRetry = 0;
+        retryCount = 0;
       };
       ws.onclose = () => {
-        if (!sessionsWs) return;
+        if (closed || sessionsWs !== entryRef) return;
         if (subs.size === 0) {
-          sessionsWs = null;
+          dispose();
           return;
         }
-        if (everOpened && sessionsRetry < 10) {
-          sessionsRetry++;
-          setTimeout(connect, Math.min(500 * sessionsRetry, 4000));
-        } else {
-          sessionsWs = null;
-        }
+        retryCount++;
+        scheduleConnect(Math.min(500 * retryCount, 8000));
       };
       ws.onerror = () => {
         try {
@@ -318,19 +453,37 @@ function subscribeSessionsWeb(cb: (ev: PtySessionEvent) => void): () => void {
         }
       };
     };
+
+    const dispose = () => {
+      closed = true;
+      clearRetry();
+      if (sessionsWs === entryRef) sessionsWs = null;
+    };
+
+    entryRef.reconnect = () => {
+      if (closed) return;
+      const rs = entryRef.ws?.readyState;
+      if (rs === WebSocket.OPEN || rs === WebSocket.CONNECTING) return;
+      clearRetry();
+      retryCount = 0;
+      connect();
+    };
+    entryRef.dispose = dispose;
+
     connect();
   }
   sessionsWs.subs.add(cb);
   return () => {
-    if (!sessionsWs) return;
-    sessionsWs.subs.delete(cb);
-    if (sessionsWs.subs.size === 0) {
+    const e = sessionsWs;
+    if (!e) return;
+    e.subs.delete(cb);
+    if (e.subs.size === 0) {
       try {
-        sessionsWs.ws?.close();
+        e.ws?.close();
       } catch {
         /* ignore */
       }
-      sessionsWs = null;
+      e.dispose();
     }
   };
 }

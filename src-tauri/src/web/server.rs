@@ -38,6 +38,9 @@ pub struct CreateBody {
     /// 初始终端尺寸（可选）：让 PTY 一出生就是正确大小，避免创建后 resize 触发重绘
     cols: Option<u16>,
     rows: Option<u16>,
+    /// 启动命令（如 "claude --resume <id>"）：记录下来，另一端点同一条会话时直接切过去，
+    /// 而不是再开一个进程跑 --resume（两个进程抢同一份对话文件 → 互相打断）。
+    startup_cmd: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +54,12 @@ pub struct ResizeBody {
     session_id: String,
     cols: u16,
     rows: u16,
+}
+
+/// 接管/释放终端控制权。
+#[derive(Deserialize)]
+pub struct OwnerBody {
+    session_id: String,
 }
 
 #[derive(Deserialize)]
@@ -183,6 +192,8 @@ async fn create_terminal(
         body.panel.unwrap_or(false),
         body.cols,
         body.rows,
+        body.startup_cmd.as_deref(),
+        "web",
         app_handle,
     ) {
         Ok(()) => Json(serde_json::json!({ "session_id": session_id })).into_response(),
@@ -215,9 +226,12 @@ async fn resize_terminal(
     if !is_authed(&headers, None, &state) {
         return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "unauthorized"}))).into_response();
     }
-    match state.pty.resize(&body.session_id, body.cols, body.rows) {
+    // ⚠️ 只有创建者能改尺寸：网页端把桌面终端改成手机宽度 → 桌面 Claude Code 立刻按
+    // 窄列重画，而桌面画面还按宽列渲染 → 满屏叠字错乱且永不自愈（2026-10-28 实测）。
+    // 非创建者会收到 409 + 错误信息，前端据此改成"照抄当前尺寸 + 视觉缩放"。
+    match state.pty.resize_by(&body.session_id, body.cols, body.rows, "web") {
         Ok(()) => StatusCode::OK.into_response(),
-        Err(e) => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": e}))).into_response(),
+        Err(e) => (StatusCode::CONFLICT, Json(serde_json::json!({"error": e}))).into_response(),
     }
 }
 
@@ -232,6 +246,24 @@ async fn close_terminal(
     match state.pty.close(&body.session_id) {
         Ok(()) => StatusCode::OK.into_response(),
         Err(e) => (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": e}))).into_response(),
+    }
+}
+
+/// 接管终端（把尺寸控制权转给自己）。
+/// 手机上确实需要按自己屏幕改宽度时用这个 —— 接管后桌面端会收到尺寸广播，
+/// 两端同步成同一个列数，不会再出现"一端窄一端宽"的错乱。
+async fn take_terminal_over(
+    State(state): State<WebState>,
+    headers: HeaderMap,
+    Json(body): Json<OwnerBody>,
+) -> Response {
+    if !is_authed(&headers, None, &state) {
+        return (StatusCode::UNAUTHORIZED, Json(serde_json::json!({"error": "unauthorized"}))).into_response();
+    }
+    if state.pty.take_over(&body.session_id, "web") {
+        StatusCode::OK.into_response()
+    } else {
+        (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "session not found"}))).into_response()
     }
 }
 
@@ -260,13 +292,21 @@ async fn pty_ws(
     Query(query): Query<HashMap<String, String>>,
     ws: WebSocketUpgrade,
 ) -> Response {
+    // replay=0：客户端 WS 重连（xterm 里已有旧内容），不要再回放历史快照，
+    // 否则整屏重复/乱码（手机锁屏恢复会频繁重连）。首次连接/刷新默认 replay=1。
+    let replay = query.get("replay").map(|v| v != "0").unwrap_or(true);
     if !is_authed(&headers, Some(&Query(query)), &state) {
         return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
     }
-    ws.on_upgrade(move |socket| handle_pty_ws(socket, session_id, state))
+    ws.on_upgrade(move |socket| handle_pty_ws(socket, session_id, state, replay))
 }
 
-async fn handle_pty_ws(mut socket: axum::extract::ws::WebSocket, session_id: String, state: WebState) {
+async fn handle_pty_ws(
+    mut socket: axum::extract::ws::WebSocket,
+    session_id: String,
+    state: WebState,
+    replay: bool,
+) {
     // 回放缓冲：先抓历史快照，再订阅实时流 —— 顺序不能反！
     // 若先订阅后快照，两步之间到达的输出会「既进快照又进实时队列」，重连时该段
     // 被写两遍 → 终端内容叠影错乱（实测踩坑）。先快照后订阅：快照只含过去、
@@ -282,17 +322,19 @@ async fn handle_pty_ws(mut socket: axum::extract::ws::WebSocket, session_id: Str
             return;
         }
     };
-    info!("web ws connected: session_id={}", session_id);
-    if let Some(history) = history {
-        if !history.is_empty() {
-            let encoded = STANDARD.encode(&history);
-            let msg = serde_json::json!({ "type": "output", "data": encoded }).to_string();
-            if socket
-                .send(axum::extract::ws::Message::Text(msg))
-                .await
-                .is_err()
-            {
-                return;
+    info!("web ws connected: session_id={}, replay={}", session_id, replay);
+    if replay {
+        if let Some(history) = history {
+            if !history.is_empty() {
+                let encoded = STANDARD.encode(&history);
+                let msg = serde_json::json!({ "type": "output", "data": encoded }).to_string();
+                if socket
+                    .send(axum::extract::ws::Message::Text(msg))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
             }
         }
     }
@@ -466,6 +508,12 @@ const LOGIN_PAGE: &str = r#"<!DOCTYPE html>
   button:disabled { opacity: .6; cursor: not-allowed; }
   .err { margin-top: 12px; font-size: 12px; color: #f7768e; min-height: 16px; }
   .hint { margin-top: 16px; font-size: 11px; color: #5d6773; line-height: 1.6; }
+  /* iOS Safari：聚焦字号 < 16px 的输入框会自动放大整页 —— 手机上直接给 16px。
+     桌面端保持 14px，视觉不变。 */
+  @media (max-width: 768px) {
+    input { font-size: 16px !important; }
+    .card { padding: 24px 20px; }
+  }
 </style>
 </head>
 <body>
@@ -598,6 +646,7 @@ pub fn build_router(state: WebState) -> Router {
         .route("/api/terminal/close", post(close_terminal))
         .route("/api/terminal/status", get(terminal_status))
         .route("/api/terminal/sessions", get(terminal_sessions))
+        .route("/api/terminal/take-over", post(take_terminal_over))
         // 注意：axum 0.7 的路径参数用 `:name` 语法（`{name}` 是 axum 0.8+ 才支持）
         .route("/ws/pty/:session_id", get(pty_ws))
         .route("/ws/sessions", get(sessions_ws))

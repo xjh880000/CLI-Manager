@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type MouseEvent as ReactMouseEvent } from "react";
 import { DndContext, closestCenter, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, verticalListSortingStrategy, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -68,6 +68,16 @@ export function TreeNodeItem({ node, depth, density, focusedNodeKey, onFocusNode
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({ id: itemId });
   const sortableStyle = { transform: CSS.Transform.toString(transform), transition, opacity: isDragging ? 0.5 : 1 };
   const compact = density === "compact";
+  // 手机长按项目行 = 右键菜单（iOS 长按不会触发 contextmenu，不补这个就永远
+  // 打不开项目菜单；Android 自带 contextmenu 时这里也不会重复触发）。
+  const longPressRef = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const suppressClickRef = useRef(false);
+  const clearLongPress = () => {
+    if (longPressRef.current) {
+      window.clearTimeout(longPressRef.current.timer);
+      longPressRef.current = null;
+    }
+  };
   const indentBase = compact ? 4 : 6;
   const indentStep = compact ? 14 : 16;
   const paddingLeft = indentBase + depth * indentStep;
@@ -110,9 +120,56 @@ export function TreeNodeItem({ node, depth, density, focusedNodeKey, onFocusNode
           data-status={status ?? "idle"}
           data-invalid={pathInvalid ? "true" : "false"}
           style={{ paddingLeft, paddingRight: compact ? 8 : 10 }}
-          onClick={(e) => actions.onSelectProject(e, p)}
+          onClick={(e) => {
+            if (suppressClickRef.current) {
+              suppressClickRef.current = false;
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
+            actions.onSelectProject(e, p);
+          }}
           onDoubleClick={() => actions.onOpenProject(p)}
           onContextMenu={(e) => actions.onContextMenuProject(e, p)}
+          onTouchStart={(e) => {
+            if (e.touches.length !== 1) return;
+            const touch = e.touches[0];
+            const x = touch.clientX;
+            const y = touch.clientY;
+            clearLongPress();
+            longPressRef.current = {
+              x,
+              y,
+              timer: window.setTimeout(() => {
+                longPressRef.current = null;
+                suppressClickRef.current = true;
+                // 有些浏览器长按后不会再补发 click；到点强制复位，避免吞掉下一次正常点击
+                window.setTimeout(() => {
+                  suppressClickRef.current = false;
+                }, 800);
+                navigator.vibrate?.(10);
+                actions.onContextMenuProject(
+                  {
+                    preventDefault() {},
+                    stopPropagation() {},
+                    clientX: x,
+                    clientY: y,
+                  } as unknown as ReactMouseEvent,
+                  p
+                );
+              }, 500),
+            };
+          }}
+          onTouchMove={(e) => {
+            const lp = longPressRef.current;
+            if (!lp) return;
+            const touch = e.touches[0];
+            if (!touch || Math.abs(touch.clientX - lp.x) > 10 || Math.abs(touch.clientY - lp.y) > 10) {
+              clearLongPress();
+            }
+          }}
+          onTouchEnd={clearLongPress}
+          onTouchCancel={clearLongPress}
         >
           <span className="ui-tree-drag-handle shrink-0 opacity-0 group-hover/item:opacity-40 hover:!opacity-100 cursor-grab active:cursor-grabbing" {...listeners}>
             <svg width="8" height="14" viewBox="0 0 8 14" fill="currentColor"><circle cx="2" cy="2" r="1.2"/><circle cx="6" cy="2" r="1.2"/><circle cx="2" cy="7" r="1.2"/><circle cx="6" cy="7" r="1.2"/><circle cx="2" cy="12" r="1.2"/><circle cx="6" cy="12" r="1.2"/></svg>
@@ -181,6 +238,13 @@ export function TreeNodeItem({ node, depth, density, focusedNodeKey, onFocusNode
                 loading={sessionLoading}
                 density={density}
                 indent={sessionIndent}
+                activeSessionIds={actions.activeSessionIds}
+                renamingSessionKey={actions.renamingSessionKey}
+                onContextMenuSession={(e, session) =>
+                  actions.onContextMenuSession(e, p, session, "project")
+                }
+                onRenameConfirm={actions.onRenameSessionConfirm}
+                onRenameCancel={actions.onRenameSessionCancel}
                 onOpenSession={(session) => actions.onOpenSession(p, session)}
               />
             </div>

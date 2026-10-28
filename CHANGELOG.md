@@ -1,6 +1,79 @@
 # Changelog
 ## [Unreleased]
 
+### 修复：网页端访问会把桌面终端搞乱 / 点对话会打断桌面那股（跨端共享重做）
+
+- **根因**：一个 PTY 进程只有一个宽度。手机打开网页后，网页端也按自己的屏幕算列数（约 38 列）并写回 PTY → 桌面端正在跑的 Claude Code 立刻按 38 列重画，可桌面画面仍按 120 列渲染 → 满屏叠字，而且桌面容器尺寸没变、ResizeObserver 不触发 → **永不自愈**，只能杀进程重开
+- **第二个根因**：网页端侧边栏点一条「桌面端正在聊的」会话时，本地匹配不到已开终端（跨端注入的会话没有启动命令），于是又开了一个 `claude --resume <id>` —— **两个进程抢同一份 transcript**，看起来就是「点了就把桌面打断了」
+- **修法一（尺寸控制权）**：PTY 记录 `owner`（谁创建的）。**只有创建者能改宽度**，另一端一律"照抄"：后端 `resize_by()` 非 owner 直接 409；桌面端 `pty_resize` 同样走这道闸。接管要显式点按钮（新增 `/api/terminal/take-over` + `pty_take_over`），接管后广播 `owner-changed`，两端立刻换角色
+- **修法二（记住终端开了哪条会话）**：创建终端时把 `startup_cmd`（`claude --resume <id>`）一并交给后端存进会话元数据；另一端据此把「终端」和「会话」对上，点侧边栏直接切过去，**不再重复开 PTY**
+- **修法三（DSH 式记录文件视图，手机默认用）**：新增 `LiveConversation`（对话视图）。它读 Claude Code / Codex 自己写的 `.jsonl` 转录，**按本机屏幕重排**，2 秒轮询；输入仍写进同一个 PTY（写输入不改宽度），所以两端能同时说话、实时同步。转录不是逐字落盘的，另有一行「实时输出」（剥掉 ANSI 的末行）证明它在干活
+  - 默认策略：**窄屏 + 终端由另一端创建 + 能认出会话 id** 时用对话视图；右下角一键切「终端 / 对话」
+- **修法四（尺寸广播）**：新增 `Resized` 事件，owner 改列数时广播，所有端照抄，杜绝"一端折行一端不折行"
+- **顺手修**：`sessionSizes` 记录后端真实尺寸；非 owner 端 xterm 按真实列数渲染，屏幕窄时横向滚动（不缩放字体，避免小到看不清）
+- 涉及：`src-tauri/src/pty/manager.rs`、`src-tauri/src/commands/terminal.rs`、`src-tauri/src/lib.rs`、`src-tauri/src/web/server.rs`、`src/lib/api.ts`、`src/lib/types.ts`、`src/stores/terminalStore.ts`、`src/components/XTermTerminal.tsx`、`src/components/SplitTerminalView.tsx`、`src/components/LiveConversation.tsx`（新）、`src/App.css`
+
+### 新增：一键更新本机安装版（scripts\update-local.bat）
+
+- **问题**：`E:\CLI-Manager\cli-manager.exe` 是 10-11 的旧包，源码改了但主程序里没有 —— 每次改完都得手动 build + 手动拷 exe + 手动拷 dist，容易漏，还容易只拷一半（前端和后端版本对不上）
+- **新增脚本**：双击 `scripts\update-local.bat` 即可。流程 = 检查应用是否已退出（**不会强杀任何进程**，在跑就提示你先从托盘退出）→ 备份 `cli-manager.exe.bak-<时间戳>` 和 `dist.bak-<时间戳>` → 用最新 release 产物替换 exe + dist → 校验 → 用 WMI 启动（父进程脱离终端，关终端不会带走应用）
+- **本次已手工执行同样流程**：`E:\CLI-Manager\cli-manager.exe` 已换成 10-28 06:21 的新构建（24,204,800 bytes），`E:\CLI-Manager\dist` 已换成新前端（旧版备份为 `dist.bak-20261028-061522`）。**当前仍在跑的是旧进程，需要从托盘退出再启动才会用上新后端**（前端 dist 已即时生效，手机网页版现在就是新版）
+- **登录页也修了 iOS 缩放**：Web 登录页的密码框原来 14px —— iOS 聚焦会自动整页放大，输入密码时页面被顶飞；窄屏下改成 16px（桌面视觉不变）
+- 涉及：`scripts/update-local.ps1`（新）、`scripts/update-local.bat`（新）、`src-tauri/src/web/server.rs`
+
+### 优化：手机网页版交互（锁屏自愈 / 长按菜单 / 粘贴 / 触摸拖拽）
+
+- **锁屏回来终端「假死」**：PTY 输出 WS 断线后原来只重试 10 次（约 35 秒）就永久放弃 → 手机锁屏一分钟回来，输出不再刷新、打字也没有回显，只能整页刷新。现在只要还有订阅者就无限重连（退避 8 秒封顶），并在 `online` / 页面重新可见时**立即唤醒**；只有服务端明确回 `ERROR:session-not-found`（会话真没了）才停止
+- **重连不再整屏重复**：服务端每次 WS 连接都会先回放最近 64KB 输出，而客户端 xterm 里已经有这些内容 → 重连一次就整屏重复/乱码。改为**首次连接（含页面刷新）带 `replay=1` 取历史快照，重连 `replay=0` 不回放**（`web/server.rs` 新增 query 参数）
+- **手机长按 = 右键**：会话行、项目行长按 500ms 弹出同一套菜单（打开 / 置顶 / 重命名 / 历史 / 复制；项目菜单同理）。iOS 长按不触发 `contextmenu`，不补这个就永远打不开菜单；手指移动 >10px 视为滚动取消，触发后拦掉浏览器补发的 click
+- **终端加「粘贴」键**：手机从别处复制命令后一键贴进 PTY（换行统一转 CR）；浏览器没给剪贴板权限时提示改用系统键盘粘贴
+- **底部面板可手指拖高**：拖拽条触摸热区加到 16px；手机上面板高度上限 45%，软键盘弹出时自动给主终端让位
+- **触摸目标**：手机侧栏会话行 ≥34px、项目行 ≥38px；项目行「打开终端」按钮常显（手机没有 hover），其余操作走长按菜单
+- 涉及：`src/lib/api.ts`、`src-tauri/src/web/server.rs`、`src/components/sidebar/{SessionRow,TreeNodeItem}.tsx`、`src/components/MobileTerminalKeys.tsx`、`src/App.tsx`、`src/web/mobile.css`、`src/App.css`
+
+### 优化：手机网页版终端输入体验（快捷键条 + 键盘遮挡 + 输入缩放）
+
+- **新增手机端快捷键条**：终端标签栏下方一排按键（Esc / Tab / ↑↓←→ / 回车 / Ctrl+C / Ctrl+D）。软键盘没有这些键，Claude Code 这类 TUI 的菜单、中断、补全在手机上原本没法操作；按键直接写入 PTY，与键盘输入同一条路径，且按下时不会收起软键盘
+- **软键盘不再盖住终端**：手机键盘是浮层，`100vh` 不会跟着缩小 → 用 `visualViewport.height` 写 CSS 变量，窄屏下应用高度跟着键盘收缩，终端自动重新 fit，输入时始终能看到光标行
+- **iOS 聚焦不再整页放大**：Safari 聚焦字号 <16px 的输入框会自动缩放页面；xterm 隐藏输入框固定 16px（元素本身不可见，不影响终端渲染），iOS 上其余输入控件也统一 16px
+- 涉及：`src/components/MobileTerminalKeys.tsx`（新）、`src/components/TerminalTabs.tsx`、`src/App.tsx`、`src/web/mobile.css`
+
+### 新增：侧边栏「最近 + 工作区」双视图（对齐 DSH 侧边栏）
+
+- **布局**：搜索框下方新增视图切换条（双视图 / 仅最近 / 仅工作区 + 手动刷新）；双视图时上半部分为跨项目「最近」列表（默认 8 条，可展开），下半部分保留原「工作区」项目树；视图选择写入 `settings.json`，重启后保持
+- **置顶会话**：复用现有 `session_meta.starred`，在最近区顶部独立折叠块展示（折叠状态存 localStorage），置顶项同时保留在最近列表里并用图钉区分（与 DSH 默认行为一致）
+- **统一会话行**：新增 `SessionRow`，最近 / 置顶 / 项目近期对话三处共用；显示来源徽标（数据源 all 时）、状态点（终端已打开）、图钉、标题、项目标签、相对时间；终端正打开的历史会话会高亮（按 `startupCmd` 里的 resume id 匹配）
+- **会话右键菜单**：打开终端 / 置顶·取消置顶 / 重命名（行内输入，写 `session_meta.alias`）/ 在历史中打开 / 复制会话 ID
+- **搜索联动**：侧边栏搜索框同时过滤项目树和最近会话（标题 / 项目名），占位文案改为「搜索项目 / 会话…」
+- **兜底**：最近列表里项目已删除或路径对不上的会话，直接用会话自带的 `cwd` 打开终端，不再点了没反应
+- **防重复开终端**：点一条已经有终端在跑的历史会话，直接切到那个终端，不再连点几次开出一排重复会话
+- **修复隐患**：历史工作区切换来源筛选会连带把共享的会话列表也过滤掉，导致侧边栏「最近」变空（直到重启）。现在 store 始终加载全量来源，历史工作区在本地按来源过滤，两边互不影响
+- **未做（P2）**：未读 / 待回标记需要后端新增字段，本次未动数据库；当前状态点只表示「终端已打开」
+- 涉及：`src/components/sidebar/{index,RecentSessions,SessionRow,ProjectSessions,TreeNodeItem,TreeContext,SidebarSearch}.tsx`、`src/stores/{settingsStore,historyStore}.ts`、`src/components/HistoryWorkspace.tsx`、`src/App.css`、`src/components/icons.ts`
+- 设计稿：`docs/mockups/sidebar-dsh-style.html` / `.png`
+
+### 修复：侧边栏「近期对话」冻结在启动那一刻——新会话看不到（含中文路径项目永远匹配不到会话）
+
+- **现象**：应用常驻一段时间后，侧边栏每个项目下面的「近期对话」不再更新；刚聊完的会话看不到，`opencode2api` / `中转：讯飞pdf问题处理` 这类项目展开后完全没有对话
+- **根因①（列表不刷新）**：会话列表只在侧边栏挂载时加载一次（`sessionLoadTriggered`），之后只有打开历史工作区才会重载。实测本机数据库缓存最后一次扫描停在 10-25，而 10-27/10-28 新增的十几个会话全部不可见
+- **根因②（中文路径匹配失败）**：`toClaudeProjectKey` 只替换 `\ / :` 和空白；Claude Code 实际规则是**每个非字母数字字符都替换为 `-`**（中文、`_`、`.` 同样替换，且不合并连续 `-`）。含中文路径的项目 project_key 永远对不上，只能靠会话里的 cwd 兜底
+- **修复**：
+  - `historyStore` 新增 `refreshSessions()`：后台静默刷新（不闪 loading、不打断当前选中会话、列表无变化不触发重渲染、并发去重）
+  - 侧边栏触发时机：**20 秒轮询** + 窗口重新可见/聚焦立即刷新 + 侧边栏从折叠态展开立即刷新 + 点击项目箭头展开/收起对话时立即刷新
+  - `toClaudeProjectKey` 改为 `path.replace(/[^A-Za-z0-9]/g, "-")`，与 Claude Code 实际编码一致（已用本机 4 个项目目录逐个验证：CLI-Manager / xjh-new / opencode2api / 中转pdf 全部命中）
+  - 会话行相对时间每 60 秒走一格（「刚刚」不再永久停在挂载时刻）
+  - 后端过滤 `subagents/` 下的子代理转录：它们不是可 resume 的会话，列在近期对话里点开必然失败，还会按更新时间挤掉真实会话
+- 涉及：`src/stores/historyStore.ts`、`src/components/sidebar/index.tsx`、`src/components/sidebar/ProjectSessions.tsx`、`src/lib/projectKeyMatch.ts`、`src-tauri/src/commands/history.rs`
+
+### 修复：AI 生成内容时打字，输入法组合文字/候选窗满屏乱跳（真凶：xterm.js 组合浮层「跟随光标」）
+
+- **现象**：claude 等 TUI 流式生成时用中文打字，组合文字（拼音串）和候选窗被拽着在终端里满屏跳；**cmd 里跑 claude 无此问题**（原生控制台输入法不走这段逻辑）
+- **根因**：xterm.js 6.0.0 `CompositionHelper.updateCompositionElements()` 挂在 onRender 上——组合期间**每一帧重绘**都把组合浮层与隐藏 textarea（Windows 候选窗定位锚点）重新定位到「当前光标格」；AI 生成时光标满屏跑（实测 8 秒 2833 次定位），组合文字就被拖着跳
+- **修复**（新增 `src/lib/imeCompositionFix.ts`，双端接入）：①**生成中**（判据：最近 1 秒光标移动 >30 次，实测生成 ~350 次/秒 vs 打字 ≤10 次/秒）→ 组合文字/候选窗锚定「稳定格」= 生成前输入框位置，不再被乱跳的光标拽着跑；**空闲打字**（含连续快速打字）→ 锚定当前光标，**与原生行为逐字节一致**（零退化）②一次组合（start→end）**只定位一次并锁存**，打字过程中绝对不动
+- **安全性**：仅当 xterm 内部结构符合预期时生效，任何异常静默放弃，不影响终端基本功能（升级 xterm 后若内部结构变化，补丁自动失效而不是搞坏终端）
+- **验证**：无头 Chrome 双终端对照实验（真实生成流回放）——生成中：无补丁端组合期间跟随光标跑动（3 个位置），打补丁端全程钉死在稳定格（1 个位置）；空闲连续打字：打补丁端与原生端锚点逐字节一致（861.802px == 861.802px）✅
+- 涉及：`src/lib/imeCompositionFix.ts`（新）、`XTermTerminal.tsx`、`web/WebApp.tsx`
+
 ### 新增：新终端默认目录可配置（「+ 新建」不再固定落在用户主目录）
 
 - **问题**：「+ 新建」/ Ctrl+T / 命令面板创建的通用终端不传 cwd，固定落在系统默认目录（用户主目录，如 `C:\Users\xjh88`），设置里无任何入口可改

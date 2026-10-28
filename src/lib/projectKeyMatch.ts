@@ -25,14 +25,18 @@ export function pathsEqual(a: string, b: string): boolean {
 
 /**
  * 把项目路径编码成 Claude Code 的 project_key 形式。
- * Claude 规则：盘符冒号、`\`、`/`、空格统一替换为 `-`，并转小写。
+ * Claude 规则：路径中**每一个非字母数字字符**（`:`、`\`、`/`、空格、`_`、`.`、中文等）
+ * 都单独替换为 `-`（不合并连续 `-`），再转小写。
  * 例如 `E:\E-Code\CLI-Manager` → `e--e-code-cli-manager`
+ *      `C:\Users\xjh-new\_test_empty` → `c--users-xjh-new--test-empty`
+ *      `F:\code\E-Code\工具：逆向反代\opencode2api` → `f--code-e-code---------opencode2api`
+ *
+ * 2026-10-28 修正：旧规则只替换 `\ / :` 和空白，中文/下划线/点原样保留，
+ * 导致含中文路径的项目（如 opencode2api、中转：讯飞pdf问题处理）永远匹配不到
+ * 自己的 Claude 会话目录，只能靠会话里的 cwd 兜底。
  */
 export function toClaudeProjectKey(path: string): string {
-  return path
-    .replace(/[\\/:]/g, "-")
-    .replace(/\s+/g, "-")
-    .toLowerCase();
+  return path.replace(/[^A-Za-z0-9]/g, "-").toLowerCase();
 }
 
 /**

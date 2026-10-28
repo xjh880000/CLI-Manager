@@ -14,6 +14,8 @@ export type ExternalTerminalMode = "internal" | "external" | "vscode" | "explore
 export type GitPanelSide = "right" | "left";
 export type GitPanelActiveTab = "changes" | "allFiles" | "timeline";
 export type SidebarSessionSource = "all" | HistorySource;
+/** 侧边栏视图：双视图（最近 + 工作区）/ 仅最近 / 仅工作区。 */
+export type SidebarViewMode = "dual" | "recent" | "workspace";
 export type ShortcutAction = "newTerminal" | "closeTerminal" | "nextTab" | "prevTab" | "commandPalette" | "splitTerminal" | "newProjectTerminal";
 export type KeyboardShortcutMap = Record<ShortcutAction, string>;
 
@@ -41,6 +43,8 @@ interface Settings {
   viewMode: ViewMode;
   /** 侧边栏近期对话的数据源（默认 claude）。 */
   sidebarSessionSource: SidebarSessionSource;
+  /** 侧边栏视图：双视图（最近 + 工作区）/ 仅最近 / 仅工作区。 */
+  sidebarViewMode: SidebarViewMode;
   keyboardShortcuts: KeyboardShortcutMap;
 }
 
@@ -75,6 +79,7 @@ const DEFAULTS: Settings = {
   sidebarDensity: "comfortable",
   viewMode: "standard",
   sidebarSessionSource: "claude",
+  sidebarViewMode: "dual",
   keyboardShortcuts: {
     newTerminal: "Ctrl+Shift+`",
     closeTerminal: "Ctrl+W",

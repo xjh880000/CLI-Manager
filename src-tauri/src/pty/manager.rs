@@ -34,6 +34,17 @@ pub enum PtySessionEvent {
         env_vars: Option<HashMap<String, String>>,
         /// 是否底部终端面板会话（VS Code 风格 panel），两端同步时决定注入主栏还是底部面板
         panel: bool,
+        /// 启动命令（如 "claude --resume <id>"）：另一端据此知道「这个终端已经打开了哪条会话」，
+        /// 点侧边栏那条会话时直接切过去，而不是再开一个 PTY 跑 --resume（两个进程抢同一份
+        /// transcript 会互相打断）。
+        #[serde(default)]
+        startup_cmd: Option<String>,
+        /// 创建者：另一端据此判断自己能不能改这个终端的宽度。
+        #[serde(default)]
+        owner: String,
+        /// 出生尺寸：另一端（follower）据此把 xterm 调成同样的列数，不会一上来就错列。
+        #[serde(default)]
+        size: Option<(u16, u16)>,
     },
     Closed {
         session_id: String,
@@ -42,6 +53,20 @@ pub enum PtySessionEvent {
         session_id: String,
         status: String,
         exit_code: Option<i32>,
+    },
+    /// 终端尺寸变化广播：任一端改了宽度，所有端把画面调成同样的列数。
+    /// ⚠️ 没有这个，两端列数不一致 → 一端折行、一端不折行 → 满屏叠字（2026-10-28 实测）。
+    Resized {
+        session_id: String,
+        cols: u16,
+        rows: u16,
+    },
+    /// 尺寸控制权转移（接管）：另一端收到后立刻改成「照抄尺寸」模式，
+    /// 否则它还以为自己是 owner，会继续按自己屏幕改宽度（被后端 409 拒掉）。
+    #[serde(rename = "owner-changed")]
+    OwnerChanged {
+        session_id: String,
+        owner: String,
     },
 }
 
@@ -53,6 +78,20 @@ pub struct SessionMeta {
     pub shell: Option<String>,
     pub env_vars: Option<HashMap<String, String>>,
     pub panel: bool,
+    /// 启动命令（如 "claude --resume <id>"）：记录下来是为了让另一端知道
+    /// 「这个终端已经打开了哪条历史会话」→ 点侧边栏那条会话时直接切过去，
+    /// 而不是再开一个 PTY 跑一遍 --resume（两个进程抢同一个 transcript → 互相打断）。
+    #[serde(default)]
+    pub startup_cmd: Option<String>,
+    /// 当前 PTY 尺寸（cols/rows）：所有端共享同一份 —— 谁改宽度都写进这里，
+    /// 其它端据此知道"进程现在有多宽"。
+    #[serde(default)]
+    pub size: Option<(u16, u16)>,
+    /// 创建者（"desktop" | "web"）：决定谁有权改这个 PTY 的尺寸。
+    /// ⚠️ 终端进程只有一个宽度，网页端把桌面终端改成手机宽度 → 桌面 Claude Code
+    /// 立刻按窄列重画，而桌面画面还按宽列渲染 → 满屏叠字且永不自愈（2026-10-28 实测）。
+    /// 所以：只有创建者能改尺寸，另一端只能照抄尺寸。
+    pub owner: String,
 }
 
 #[derive(Clone)]
@@ -71,6 +110,12 @@ pub struct PtyManager {
     /// 输出回放缓冲（每会话最近 ~512KB 原始输出字节）：web 端 WS 连接/重连时先整段
     /// 回放再接实时流 —— 解决"刷新页面/断线后终端空白卡半中央"（此前错过的输出永远补不回来）。
     histories: Arc<Mutex<HashMap<String, Arc<Mutex<Vec<u8>>>>>>,
+    /// 各会话的创建者（"desktop" | "web"）：决定谁有权改这个 PTY 的尺寸。
+    owners: Arc<Mutex<HashMap<String, String>>>,
+    /// 各会话当前的 PTY 尺寸（cols/rows）：镜像端据此按主人的尺寸渲染，
+    /// 避免自己 fit 出手机窄列把内容折行成乱码（DSH 式「各端各渲染」在这里做不到，
+    /// 因为 PTY 只有一个宽度，镜像端只能照抄主人的尺寸）。
+    sizes: Arc<Mutex<HashMap<String, (u16, u16)>>>,
 }
 
 impl PtyManager {
@@ -83,6 +128,8 @@ impl PtyManager {
             app_handle: Arc::new(Mutex::new(None)),
             session_meta: Arc::new(Mutex::new(HashMap::new())),
             histories: Arc::new(Mutex::new(HashMap::new())),
+            owners: Arc::new(Mutex::new(HashMap::new())),
+            sizes: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -101,6 +148,7 @@ impl PtyManager {
     pub fn list_sessions(&self) -> Vec<SessionMeta> {
         let statuses = self.statuses.lock().unwrap();
         let metas = self.session_meta.lock().unwrap();
+        let sizes = self.sizes.lock().unwrap();
         metas
             .iter()
             .filter(|(id, _)| {
@@ -109,7 +157,11 @@ impl PtyManager {
                     .map(|s| s.status == "running")
                     .unwrap_or(false)
             })
-            .map(|(_, m)| m.clone())
+            .map(|(id, m)| {
+                let mut meta = m.clone();
+                meta.size = sizes.get(id).copied();
+                meta
+            })
             .collect()
     }
 
@@ -170,6 +222,8 @@ impl PtyManager {
         panel: bool,
         initial_cols: Option<u16>,
         initial_rows: Option<u16>,
+        startup_cmd: Option<&str>,
+        owner: &str,
         app_handle: AppHandle,
     ) -> Result<(), String> {
         let env_count = env_vars.as_ref().map(|vars| vars.len()).unwrap_or(0);
@@ -185,10 +239,15 @@ impl PtyManager {
         // 初始尺寸：前端传入"记忆的上次终端尺寸"，让 PTY 一出生就是正确大小 ——
         // 避免"创建(80x24) → PowerShell 画完提示符 → 前端 fit 再 resize"触发
         // ConPTY/PSReadLine 重绘，光标跳到第二行的问题。
+        // 出生尺寸：同时记进 sizes（follower 端照抄用）
+        let initial_size = (
+            initial_cols.unwrap_or(80).clamp(8, 1000),
+            initial_rows.unwrap_or(24).clamp(2, 300),
+        );
         let pair = pty_system
             .openpty(PtySize {
-                rows: initial_rows.unwrap_or(24).clamp(2, 300),
-                cols: initial_cols.unwrap_or(80).clamp(8, 1000),
+                rows: initial_size.1,
+                cols: initial_size.0,
                 pixel_width: 0,
                 pixel_height: 0,
             })
@@ -392,17 +451,81 @@ impl PtyManager {
                 shell: broadcast_shell.clone(),
                 env_vars: broadcast_env_vars.clone(),
                 panel,
+                startup_cmd: startup_cmd.map(|s| s.to_string()),
+                owner: owner.to_string(),
+                size: Some(initial_size),
             },
         );
-        info!("pty session ready: id={}", session_id);
+        self.owners
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), owner.to_string());
+        // 出生尺寸也记进 sizes：follower 端（另一端）据此把 xterm 调成同样的列数，
+        // 不用等第一次 resize 才知道进程有多宽。
+        self.sizes
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), initial_size);
+        info!("pty session ready: id={}, owner={}", session_id, owner);
         self.broadcast_event(PtySessionEvent::Created {
             session_id: session_id.to_string(),
             cwd: broadcast_cwd,
             shell: broadcast_shell,
             env_vars: broadcast_env_vars,
             panel,
+            startup_cmd: startup_cmd.map(|s| s.to_string()),
+            owner: owner.to_string(),
+            size: Some(initial_size),
         });
         Ok(())
+    }
+
+    /// 取某会话的创建者（谁有权改它的尺寸）。
+    pub fn owner_of(&self, session_id: &str) -> String {
+        self.owners
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .cloned()
+            .unwrap_or_else(|| "desktop".to_string())
+    }
+
+    /// 按请求方身份调整尺寸：只有创建者能改。
+    /// ⚠️ 非创建者改尺寸 = 把别人正在用的终端拉窄 → 对方画面立刻叠字错乱。
+    /// 另一端应该做的是"照抄当前尺寸"，而不是改。
+    pub fn resize_by(
+        &self,
+        session_id: &str,
+        cols: u16,
+        rows: u16,
+        requester: &str,
+    ) -> Result<(), String> {
+        let owner = self.owner_of(session_id);
+        if owner != requester {
+            return Err(format!(
+                "session {session_id} is owned by {owner}; {requester} must follow its size"
+            ));
+        }
+        self.resize(session_id, cols, rows)
+    }
+
+    /// 接管终端（把尺寸控制权转给 requester）。
+    /// 手机上确实需要按自己屏幕改宽度时用这个 —— 接管后桌面端会收到尺寸广播，
+    /// 两端同步成同一个列数，不会再出现"一端窄一端宽"的错乱。
+    pub fn take_over(&self, session_id: &str, requester: &str) -> bool {
+        if !self.sessions.lock().unwrap().contains_key(session_id) {
+            return false;
+        }
+        self.owners
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), requester.to_string());
+        info!("pty owner changed: id={}, owner={}", session_id, requester);
+        self.broadcast_event(PtySessionEvent::OwnerChanged {
+            session_id: session_id.to_string(),
+            owner: requester.to_string(),
+        });
+        true
     }
 
     pub fn write(&self, session_id: &str, data: &str) -> Result<(), String> {
@@ -433,6 +556,19 @@ impl PtyManager {
         // （如 Claude Code 按 2 列排版 -> 每词一行）。clamp 到合理范围作为兜底。
         let cols = cols.clamp(8, 1000);
         let rows = rows.clamp(2, 300);
+        // 记录当前尺寸并广播：所有端（桌面/网页）据此把画面调成同样的列数。
+        // ⚠️ 这是多端共享同一个 PTY 的关键（2026-10-28）：
+        // 终端进程只有一个宽度，谁改宽度进程就按谁的重画。若另一端画面还按旧列数渲染，
+        // 就会满屏叠字错乱（网页端 38 列 vs 桌面 120 列）。所以尺寸必须"全局共享 + 广播"。
+        self.sizes
+            .lock()
+            .unwrap()
+            .insert(session_id.to_string(), (cols, rows));
+        self.broadcast_event(PtySessionEvent::Resized {
+            session_id: session_id.to_string(),
+            cols,
+            rows,
+        });
         let sessions = self.sessions.lock().unwrap();
         let session = sessions
             .get(session_id)
@@ -473,6 +609,9 @@ impl PtyManager {
         self.statuses.lock().unwrap().remove(session_id);
         self.subscribers.lock().unwrap().remove(session_id);
         self.session_meta.lock().unwrap().remove(session_id);
+        // owner/size 一并清理：避免长时间运行后 map 里堆积已死会话
+        self.owners.lock().unwrap().remove(session_id);
+        self.sizes.lock().unwrap().remove(session_id);
         // 广播 Closed 生命周期事件（跨端：桌面 emit + Web /ws/sessions）
         self.broadcast_event(PtySessionEvent::Closed {
             session_id: session_id.to_string(),

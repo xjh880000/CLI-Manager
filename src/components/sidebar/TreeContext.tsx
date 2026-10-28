@@ -48,6 +48,19 @@ export interface TreeActions {
   onToggleProjectSessions: (projectId: string) => void;
   /** 打开某条会话：在项目目录打开对应 CLI 终端并自动 resume 到该会话历史。 */
   onOpenSession: (project: Project, session: HistorySessionView) => void;
+  /** 当前终端正打开的历史会话 session_id 集合（用于行高亮与状态点）。 */
+  activeSessionIds: Set<string>;
+  /** 右键某条会话：置顶 / 重命名 / 在历史中打开。 */
+  onContextMenuSession: (
+    e: ReactMouseEvent,
+    project: Project,
+    session: HistorySessionView,
+    surface: "recent" | "project"
+  ) => void;
+  /** 正在行内重命名的会话 key。 */
+  renamingSessionKey: string | null;
+  onRenameSessionConfirm: (session: HistorySessionView, name: string) => void;
+  onRenameSessionCancel: () => void;
   /** 切换数据源。 */
   onChangeSessionSource: (source: "all" | HistorySource) => void;
 }

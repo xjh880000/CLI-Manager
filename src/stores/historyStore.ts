@@ -65,6 +65,8 @@ interface HistoryStore {
   toggleHistory: () => Promise<void>;
   setSourceFilter: (filter: HistorySourceFilter) => Promise<void>;
   loadSessions: () => Promise<void>;
+  /** 后台静默刷新会话列表（侧边栏近期对话轮询用）：不打断当前选中会话、不闪 loading。 */
+  refreshSessions: () => Promise<void>;
   openSession: (sessionKey: string) => Promise<void>;
   setGlobalQuery: (query: string) => void;
   runGlobalSearch: (query: string) => Promise<void>;
@@ -99,6 +101,9 @@ interface StatsCacheEntry {
 }
 
 const statsCache = new Map<string, StatsCacheEntry>();
+
+/** 后台静默刷新并发保护（多个触发源同时调用时只跑一次）。 */
+let refreshInFlight = false;
 
 function asString(value: unknown): string {
   if (typeof value === "string") return value;
@@ -382,6 +387,26 @@ function applyMeta(summaries: HistorySessionSummary[], metaMap: SessionMetaMap):
   return views;
 }
 
+/** 会话列表是否等价（用于后台刷新时跳过无变化的重渲染）。 */
+function sessionListsEqual(a: HistorySessionView[], b: HistorySessionView[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (
+      left.sessionKey !== right.sessionKey ||
+      left.updated_at !== right.updated_at ||
+      left.displayTitle !== right.displayTitle ||
+      left.starred !== right.starred ||
+      left.message_count !== right.message_count ||
+      left.tags.join("\u0000") !== right.tags.join("\u0000")
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 async function readMetaMap(): Promise<SessionMetaMap> {
   const db = await getDb();
   const rows = await db.select<SessionMeta[]>(
@@ -487,16 +512,25 @@ export const useHistoryStore = create<HistoryStore>((set, get) => ({
     set({ loadingSessions: true });
     try {
       await get().ensureMetaTable();
-      const source = normalizeSourceFilter(get().sourceFilter);
-      const summariesRaw = await historyListSessions(source, null, DEFAULT_SESSION_LIMIT);
+      // 始终拉全量来源：侧边栏「最近」按自己的数据源过滤，历史工作区再按 sourceFilter
+      // 客户端过滤。否则两边共用一份被过滤的列表——历史里切一次来源，侧边栏就会
+      // 因为「另一种来源的会话根本不在列表里」而变空，直到重启应用。
+      const summariesRaw = await historyListSessions(null, null, DEFAULT_SESSION_LIMIT);
       const summaries = (summariesRaw ?? []).map((item) => normalizeSummary(item));
       const metaMap = await readMetaMap();
       const sessions = applyMeta(summaries, metaMap);
+      // 当前选中会话只在「历史工作区当前来源」范围内挑选，避免详情显示一条
+      // 已被来源筛选排除的会话。
+      const filter = get().sourceFilter;
+      const visibleSessions =
+        filter === "all" ? sessions : sessions.filter((item) => item.source === filter);
       const activeSessionKey = get().activeSessionKey;
       const activeExists = activeSessionKey
-        ? sessions.some((item) => item.sessionKey === activeSessionKey)
+        ? visibleSessions.some((item) => item.sessionKey === activeSessionKey)
         : false;
-      const nextActiveKey = activeExists ? activeSessionKey : sessions[0]?.sessionKey ?? null;
+      const nextActiveKey = activeExists
+        ? activeSessionKey
+        : visibleSessions[0]?.sessionKey ?? null;
       set({
         sessions,
         metaMap,
@@ -513,6 +547,39 @@ export const useHistoryStore = create<HistoryStore>((set, get) => ({
         sessionCount: get().sessions.length,
         activeSessionKey: get().activeSessionKey,
       });
+    }
+  },
+
+  // 后台静默刷新：侧边栏「近期对话」轮询专用。
+  // 与 loadSessions 的区别：不置 loadingSessions（否则每个项目会闪「加载近期对话…」）、
+  // 不自动切换/重开当前会话（不打断历史工作区）、列表无变化时不 set（避免无谓重渲染）。
+  refreshSessions: async () => {
+    if (refreshInFlight || get().loadingSessions) return;
+    refreshInFlight = true;
+    try {
+      await get().ensureMetaTable();
+      // 同 loadSessions：后台刷新也拉全量来源，避免侧边栏被历史工作区的来源筛选影响。
+      const summariesRaw = await historyListSessions(null, null, DEFAULT_SESSION_LIMIT);
+      const summaries = (summariesRaw ?? []).map((item) => normalizeSummary(item));
+      const metaMap = await readMetaMap();
+      const sessions = applyMeta(summaries, metaMap);
+      if (sessionListsEqual(get().sessions, sessions)) {
+        return;
+      }
+      const activeSessionKey = get().activeSessionKey;
+      const activeExists = activeSessionKey
+        ? sessions.some((item) => item.sessionKey === activeSessionKey)
+        : false;
+      set({
+        sessions,
+        metaMap,
+        activeSessionKey: activeExists ? activeSessionKey : null,
+        activeSession: activeExists ? get().activeSession : null,
+      });
+    } catch {
+      // 后台刷新失败保持旧列表，等下一轮轮询重试；不打扰用户。
+    } finally {
+      refreshInFlight = false;
     }
   },
 

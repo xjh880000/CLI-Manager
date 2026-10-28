@@ -47,6 +47,30 @@ function App() {
   // 此处不再重复建状态（曾自建轮子与组件内部 isOpen 脱节导致"点按钮无反应"）。
   const restoreWindowWidthRef = useRef<number | null>(null);
 
+  // 手机软键盘弹出时，100vh 不会跟着缩小（键盘是浮层）→ 终端下半截被键盘盖住。
+  // 用 visualViewport 的真实高度写进 CSS 变量，窄屏下让应用高度跟着键盘收缩，
+  // 终端 ResizeObserver 会自然重新 fit，输入时能一直看到光标所在行。
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const root = document.documentElement;
+    const apply = () => {
+      if (window.matchMedia("(max-width: 768px)").matches) {
+        root.style.setProperty("--app-viewport-height", `${Math.round(vv.height)}px`);
+      } else {
+        root.style.removeProperty("--app-viewport-height");
+      }
+    };
+    apply();
+    vv.addEventListener("resize", apply);
+    window.addEventListener("resize", apply);
+    return () => {
+      vv.removeEventListener("resize", apply);
+      window.removeEventListener("resize", apply);
+      root.style.removeProperty("--app-viewport-height");
+    };
+  }, []);
+
   // 底部集成终端面板
   const [bottomPanelOpen, setBottomPanelOpen] = useState(() => {
     // 移动端（≤768px）默认固定显示底部终端（像 dsh 聊天输入框固定在底部）；
@@ -71,30 +95,62 @@ function App() {
     });
   }, []);
 
-  const handleBottomDragStart = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    bottomDragRef.current = true;
-    bottomStartYRef.current = e.clientY;
-    bottomStartHRef.current = bottomPanelHeight;
-    const onMove = (ev: MouseEvent) => {
-      if (!bottomDragRef.current) return;
-      const delta = bottomStartYRef.current - ev.clientY;
-      const newH = Math.max(100, Math.min(window.innerHeight - 200, bottomStartHRef.current + delta));
-      setBottomPanelHeight(newH);
-      localStorage.setItem("bottom-panel-height", String(newH));
-    };
-    const onUp = () => {
-      bottomDragRef.current = false;
-      document.removeEventListener("mousemove", onMove);
-      document.removeEventListener("mouseup", onUp);
-      document.body.style.cursor = "";
-      document.body.style.userSelect = "";
-    };
-    document.body.style.cursor = "row-resize";
-    document.body.style.userSelect = "none";
-    document.addEventListener("mousemove", onMove);
-    document.addEventListener("mouseup", onUp);
-  }, [bottomPanelHeight]);
+  // 桌面：鼠标拖拽底部面板高度。手机：手指拖拽（触摸事件与鼠标事件不共用）。
+  const handleBottomDragStart = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      bottomDragRef.current = true;
+      bottomStartYRef.current = e.clientY;
+      bottomStartHRef.current = bottomPanelHeight;
+      const onMove = (ev: MouseEvent) => {
+        if (!bottomDragRef.current) return;
+        const delta = bottomStartYRef.current - ev.clientY;
+        const newH = Math.max(100, Math.min(window.innerHeight - 200, bottomStartHRef.current + delta));
+        setBottomPanelHeight(newH);
+        localStorage.setItem("bottom-panel-height", String(newH));
+      };
+      const onUp = () => {
+        bottomDragRef.current = false;
+        document.removeEventListener("mousemove", onMove);
+        document.removeEventListener("mouseup", onUp);
+        document.body.style.cursor = "";
+        document.body.style.userSelect = "";
+      };
+      document.body.style.cursor = "row-resize";
+      document.body.style.userSelect = "none";
+      document.addEventListener("mousemove", onMove);
+      document.addEventListener("mouseup", onUp);
+    },
+    [bottomPanelHeight]
+  );
+
+  const handleBottomDragStartTouch = useCallback(
+    (e: React.TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      e.preventDefault();
+      const startY = e.touches[0].clientY;
+      bottomDragRef.current = true;
+      bottomStartYRef.current = startY;
+      bottomStartHRef.current = bottomPanelHeight;
+      const onMove = (ev: TouchEvent) => {
+        if (!bottomDragRef.current || ev.touches.length !== 1) return;
+        const delta = bottomStartYRef.current - ev.touches[0].clientY;
+        const newH = Math.max(100, Math.min(window.innerHeight - 200, bottomStartHRef.current + delta));
+        setBottomPanelHeight(newH);
+        localStorage.setItem("bottom-panel-height", String(newH));
+      };
+      const onUp = () => {
+        bottomDragRef.current = false;
+        document.removeEventListener("touchmove", onMove);
+        document.removeEventListener("touchend", onUp);
+        document.removeEventListener("touchcancel", onUp);
+      };
+      document.addEventListener("touchmove", onMove, { passive: false });
+      document.addEventListener("touchend", onUp);
+      document.addEventListener("touchcancel", onUp);
+    },
+    [bottomPanelHeight]
+  );
 
   useKeyboardShortcuts(bottomPanelOpen, toggleBottomPanel);
 
@@ -299,12 +355,13 @@ function App() {
               <>
                 {/* 拖拽手柄 */}
                 <div
-                  className="shrink-0 flex items-center justify-center h-[5px] cursor-row-resize group hover:bg-accent/20 active:bg-accent/30 transition-colors"
+                  className="ui-bottom-drag-handle shrink-0 flex items-center justify-center h-[5px] cursor-row-resize group hover:bg-accent/20 active:bg-accent/30 transition-colors"
                   onMouseDown={handleBottomDragStart}
+                  onTouchStart={handleBottomDragStartTouch}
                 >
                   <div className="w-10 h-[3px] rounded-full bg-border group-hover:bg-accent/60 group-active:bg-accent transition-colors" />
                 </div>
-                <div className="shrink-0 border-t border-border overflow-hidden" style={{ height: bottomPanelHeight }}>
+                <div className="ui-bottom-panel shrink-0 border-t border-border overflow-hidden" style={{ height: bottomPanelHeight }}>
                   <BottomTerminalPanel onClose={() => setBottomPanelOpen(false)} />
                 </div>
               </>

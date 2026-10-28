@@ -1059,6 +1059,15 @@ fn collect_claude_session_files(home: &Path) -> Vec<SessionFileRef> {
             let mut files = Vec::new();
             collect_files_recursive(&path, &mut files, &|file_path| is_jsonl(file_path));
             for file_path in files {
+                // 跳过子代理转录（.../<session-id>/subagents/agent-*.jsonl）：
+                // 它们不是可 resume 的会话，列进「近期对话」既点不开（claude --resume 找不到），
+                // 又会在按更新时间排序时挤掉真实会话（2026-10-28）。
+                if file_path
+                    .components()
+                    .any(|component| component.as_os_str() == "subagents")
+                {
+                    continue;
+                }
                 results.push(SessionFileRef {
                     source: "claude".to_string(),
                     project_key: project_key.clone(),

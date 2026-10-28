@@ -93,11 +93,11 @@ export function SidebarSearch({
         </span>
         <input
           type="text"
-          placeholder="Search..."
+          placeholder="搜索项目 / 会话…"
           value={searchQuery}
           onChange={(e) => onSearchChange(e.target.value)}
           className="flex-1 bg-transparent text-sm text-on-surface outline-none"
-          aria-label="搜索项目"
+          aria-label="搜索项目或会话"
         />
       </div>
     </div>

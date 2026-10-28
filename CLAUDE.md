@@ -23,6 +23,15 @@ CLI-Manager 是一款基于 Tauri 2 的 Windows 桌面应用，用于集中管�
 9. **"打开 F12 / 改窗口大小就恢复正常" = 布局时序 bug**：这是"初始算错后没人重算"的信号——`ResizeObserver` 只在容器尺寸变化时触发，初始值一旦算错就会一直错，直到窗口尺寸变化触发重算。遇到这种"玄学恢复"，去查初始计算时机，别忽略线索。
    - **xterm fit 的隐藏坑**：`cellWidth`(字符宽) 在 canvas 首帧前未就绪，`fit()` 会算出"容器明明很宽、cols 却偏小"的**中间错误值**（约 15~40 列，不是极端的 2 列）。固定阈值 `<10` 拦不住。要用**动态合理性校验**：容器宽 >200px 时若 `cols < 容器宽/18`（不足应容纳列数一半）→ 判定 cellWidth 未就绪 → **不写入 PTY** + 延迟重试（最多 8 次），直到 cellWidth 就绪。参考 `XTermTerminal.safeFit` / `WebTerminal.safeFit`。
 10. **报 bug 先精确定位，别扩大改动范围**：用户报"终端堆在一起"，先确认具体是哪个端（桌面 exe 还是浏览器 web）、哪个视图，别自己脑补原因去改别的功能（曾误改 Git 面板，改完发现不是，还惹恼用户）。不相关的改动主动回滚，不留垃圾。
+11. **侧边栏「近期对话」是实时视图，不是启动快照**（2026-10-28 踩坑）：会话列表只在启动时 `loadSessions()` 一次的话，应用常驻后新聊的会话永远不出现（数据库 `session_stats_cache` 的最后扫描时间可用来证伪）。现在由 `historyStore.refreshSessions()` 在 **20 秒轮询 + 窗口聚焦/可见 + 侧边栏展开 + 点击项目箭头**时静默刷新；新增任何消费 `historySessions` 的界面时，别再把一次性加载当唯一数据源。
+    - 同时注意 Claude Code 的 `project_key` 编码规则：**路径里每一个非字母数字字符都替换成 `-`**（中文、`_`、`.` 都算，且不合并连续 `-`）。改 `toClaudeProjectKey` 前先 `ls ~/.claude/projects` 对真实目录名，否则含中文路径的项目会静默匹配不到会话（只能靠 cwd 兜底）。
+    - 后端已过滤 `<session>/subagents/*.jsonl`：子代理转录不是可 resume 的会话，混进列表既点不开又会挤掉真实会话。
+12. **一个 PTY 只有一个宽度：只有「创建者」能改**（2026-10-28 踩坑，用户反馈「打开网页把本地客户端搞乱」）：
+    - **现象**：手机打开网页版 → 桌面端正在跑的 Claude Code 满屏叠字，必须杀进程重开；网页端点一条桌面正在聊的会话，桌面那条被打断。
+    - **根因**：手机端按自己屏幕 fit 出 ~38 列并写回 PTY（`src/components/XTermTerminal.tsx` 的 `onResize` → `terminalResize`），桌面端仍在 120 列渲染且容器尺寸没变、`ResizeObserver` 不触发 → 永不自愈；同时网页端点会话时本地认不出已开终端（跨端注入的会话没有 `startupCmd`），又开了第二个 `claude --resume`，两个进程抢同一份 transcript。
+    - **规则**：`PtyManager` 记录 `owner`（"desktop" | "web"），`resize_by()` 非 owner 直接拒绝（web 409 / 桌面报错）；**非 owner 端绝不写 `pty_resize`**，只照抄后端广播的 `size`（`Resized` 事件）。要改宽度必须显式接管（`/api/terminal/take-over` / `pty_take_over` → 广播 `owner-changed`）。创建终端时把 `startup_cmd` 存进 `SessionMeta`，另一端据此把「终端↔会话」对上、点侧边栏切过去而不是再开一个。
+    - **手机看桌面对话走记录文件**：`src/components/LiveConversation.tsx` 读 `.jsonl` 按本机屏幕重排（输入仍写同一个 PTY，写输入不改宽度），窄屏 + 非 owner + 能认出会话 id 时默认用它。
+    - **验证**：桌面上开一个 Claude 会话 → 手机打开网页进同一会话 → 桌面列数不变、无叠字；手机上点该会话不产生第二个 `claude` 进程。
 
 ## 技术栈
 

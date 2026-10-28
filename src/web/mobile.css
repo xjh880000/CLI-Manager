@@ -238,3 +238,111 @@
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* ===== 手机端终端快捷键条（Esc/Tab/方向键/Ctrl） ===== */
+/* 组件本身只在 ≤768px 渲染；样式放这里与其它移动端适配保持一致。 */
+.ui-mobile-keys {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  padding: 6px 10px;
+  overflow-x: auto;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.ui-mobile-keys::-webkit-scrollbar {
+  display: none;
+}
+.ui-mobile-key {
+  flex: 0 0 auto;
+  min-width: 42px;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--surface-container-high) 85%, transparent);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+.ui-mobile-key:active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-foreground);
+}
+
+/* iOS Safari：聚焦 font-size < 16px 的输入控件会自动放大页面。
+   xterm 的隐藏输入框继承终端字号（14px），点终端就整页放大 —— 把它固定成 16px
+   （元素本身 opacity:0 且移出屏幕，不影响终端渲染）。 */
+@media (max-width: 768px) {
+  .xterm .xterm-helper-textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* 手机触摸目标 & 悬停替代：
+   - 会话行/项目行原本 24~28px 高，手指经常点不中 → 加高到 34~38px；
+   - 项目行的操作按钮靠 group-hover 显示，手机上永远没有 hover（iOS 也没有
+     右键）→ 让「打开终端」常显，其余操作走长按菜单（TreeNodeItem 已接长按）。 */
+@media (max-width: 768px) {
+  /* 标签页/关闭按钮：手机上 28px 高 + 16px 的 × 很容易点错 */
+  .ui-tab-trigger {
+    height: 32px !important;
+  }
+  .ui-tab-trigger > button {
+    width: 20px !important;
+    height: 20px !important;
+  }
+  .ui-session-row {
+    min-height: 34px;
+  }
+  .ui-tree-project,
+  .ui-tree-group {
+    min-height: 38px;
+  }
+  .ui-tree-item-actions {
+    display: flex !important;
+  }
+  .ui-tree-item-actions .icon-btn:nth-child(n + 2) {
+    display: none !important;
+  }
+}
+
+/* 底部面板拖拽条：桌面上 5px 就够，手指根本按不住 → 手机上加大触摸热区，
+   视觉细条保持不变（内部那根 3px 的圆角条）。
+   面板本身限高 45%：软键盘弹出后应用高度缩到 ~400px，固定 250px 会把主终端
+   挤没；限高后键盘弹出时面板自动让位（终端 ResizeObserver 会重新 fit）。 */
+@media (max-width: 768px) {
+  .ui-bottom-drag-handle {
+    height: 16px !important;
+    touch-action: none;
+  }
+  .ui-bottom-panel {
+    max-height: 45%;
+  }
+}
+
+/* 软键盘弹出时让应用高度跟随 visualViewport（App.tsx 写入变量），
+   否则 100vh 不缩、终端下半截被键盘盖住。 */
+@media (max-width: 768px) {
+  .ui-workspace-shell {
+    height: var(--app-viewport-height, 100vh) !important;
+  }
+}
+
+/* iOS Safari：所有输入控件字号 < 16px 时聚焦会自动放大页面。
+   仅 iOS 生效（-webkit-touch-callout 是 Safari 特征），安卓/桌面视觉不变。 */
+@media (max-width: 768px) {
+  @supports (-webkit-touch-callout: none) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+}
